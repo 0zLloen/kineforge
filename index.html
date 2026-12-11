@@ -5,38 +5,43 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101619">
   <title>KineForge · Static Flick</title>
-  <link rel="stylesheet" href="./assets/3a73d66233db3915/styles.css">
-  <script type="module" src="./assets/3a73d66233db3915/app.js"></script>
+  <link rel="stylesheet" href="./assets/35e875b08a615c34/styles.css">
+  <script type="module" src="./assets/35e875b08a615c34/app.js"></script>
 </head>
 <body>
   <main>
-    <header class="top">
-      <div>
-        <p class="wordmark">KineForge</p>
-        <h1>Static Flick</h1>
-      </div>
-      <dl class="readouts" aria-label="Trial statistics">
-        <div><dt>Hits / shots</dt><dd id="shots">0 / 0</dd></div>
-        <div><dt>Score</dt><dd id="score">—</dd></div>
-        <div><dt>Frame cadence</dt><dd id="cadence">—</dd></div>
-      </dl>
-    </header>
-    <section aria-label="Static-flick arena" class="trainer">
-      <div id="arena" class="arena">
-        <canvas tabindex="-1" aria-label="Static-flick arena"></canvas>
-        <p id="arena-message" class="arena-message">Connecting to the graphics device…</p>
-      </div>
-      <div class="trainer-controls">
-        <div class="actions">
-          <button type="button" class="primary" id="start-session" disabled>Run scripted trial</button>
-          <button type="button" id="practice-pointer" disabled>Practice with mouse</button>
-          <button type="button" id="stop-session" disabled>End trial</button>
-          <button type="button" id="retry-render" hidden>Retry graphics</button>
+    <div id="training">
+      <header class="top">
+        <div>
+          <p class="wordmark">KineForge</p>
+          <h1>Static Flick</h1>
         </div>
-        <p id="render-status" role="status" data-backend="pending">Checking WebGPU</p>
-      </div>
-    </section>
-    <div class="panels">
+        <dl class="readouts" aria-label="Trial statistics">
+          <div><dt>Hits / shots</dt><dd id="shots">0 / 0</dd></div>
+          <div><dt>Score</dt><dd id="score">—</dd></div>
+          <div><dt>Frame cadence</dt><dd id="cadence">—</dd></div>
+        </dl>
+      </header>
+      <section aria-label="Static-flick arena" class="trainer">
+        <div class="trainer-controls">
+          <div class="actions">
+            <button type="button" class="primary" id="start-session" disabled>Run scripted trial</button>
+            <button type="button" id="practice-pointer" disabled>Practice with mouse</button>
+            <button type="button" id="stop-session" disabled>End trial</button>
+            <button type="button" id="retry-render" hidden>Retry graphics</button>
+          </div>
+          <div class="actions">
+            <p id="render-status" role="status" data-backend="pending">Checking WebGPU</p>
+            <button type="button" id="toggle-fullscreen" aria-controls="training" disabled>Fullscreen</button>
+          </div>
+        </div>
+        <div id="arena" class="arena">
+          <canvas tabindex="-1" aria-label="Static-flick arena"></canvas>
+          <p id="arena-message" class="arena-message">Connecting to the graphics device…</p>
+        </div>
+      </section>
+    </div>
+    <div id="trainer-panels" class="panels">
       <section class="panel" aria-labelledby="session-heading">
         <h2 id="session-heading">Sessions</h2>
         <p id="record-status" role="status" data-state="idle">Checking browser storage…</p>
@@ -44,12 +49,17 @@
         <label for="saved-sessions">Local recordings</label>
         <select id="saved-sessions" disabled><option value="">No saved sessions</option></select>
         <div class="actions">
+          <button type="button" id="analyze-session" disabled>Analyze session</button>
           <button type="button" id="export-session" disabled>Export session</button>
           <button type="button" id="persist-storage" disabled>Keep local recordings</button>
         </div>
         <label for="import-session">Inspect a session file</label>
         <input type="file" id="import-session" accept=".kfz,.kflog" disabled>
         <p id="import-result" role="status"></p>
+        <section id="flick-analysis" class="session-analysis" aria-labelledby="flick-analysis-heading" hidden>
+          <h3 id="flick-analysis-heading">Static-flick analysis</h3>
+          <dl id="flick-metrics" class="capabilities"></dl>
+        </section>
       </section>
       <section class="panel" aria-labelledby="tools-heading">
         <h2 id="tools-heading">Browser capabilities</h2>

@@ -1,7 +1,7 @@
-const cacheName = "kineforge-" + "3a73d66233db3915";
+const cacheName = "kineforge-" + "35e875b08a615c34";
 const shell = new URL("./", self.location.href);
 const indexPath = new URL("./index.html", shell).pathname;
-const assets = new Set(["./assets/3a73d66233db3915/app.js","./assets/3a73d66233db3915/offline.js","./assets/3a73d66233db3915/pkg/kf_web.js","./assets/3a73d66233db3915/pkg/kf_web_bg.wasm","./assets/3a73d66233db3915/pointer.js","./assets/3a73d66233db3915/storage-worker.js","./assets/3a73d66233db3915/storage.js","./assets/3a73d66233db3915/styles.css"].map((asset) => new URL(asset, shell).href));
+const assets = new Set(["./assets/35e875b08a615c34/app.js","./assets/35e875b08a615c34/offline.js","./assets/35e875b08a615c34/pkg/kf_web.js","./assets/35e875b08a615c34/pkg/kf_web_bg.wasm","./assets/35e875b08a615c34/pointer.js","./assets/35e875b08a615c34/storage-worker.js","./assets/35e875b08a615c34/storage.js","./assets/35e875b08a615c34/styles.css"].map((asset) => new URL(asset, shell).href));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
