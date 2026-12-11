@@ -15,7 +15,7 @@ export const cli = resolve(process.env.KF_CLI || `${root}/target/debug/kf-cli`);
 export async function launch(engine, backend, { headed = false } = {}) {
   if (engine === 'firefox') {
     return firefox.launch({
-      headless: !headed,
+      headless: !headed && process.env.KF_WEB_FIREFOX_HEADED !== '1',
       firefoxUserPrefs: { 'webgl.force-enabled': true, 'dom.webgpu.enabled': false },
     });
   }

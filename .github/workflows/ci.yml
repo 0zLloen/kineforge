@@ -41,5 +41,13 @@ jobs:
         working-directory: web/tests
       - name: W1 compressed transfer size
         run: node web/tests/browser.mjs size
-      - name: E11 readback, storage, export/import, replay and W10 quota
-        run: node web/tests/browser.mjs smoke
+      - name: Chromium E11 readback, OPFS, export/import and W10 quota
+        run: node web/tests/browser.mjs smoke chromium-webgpu chromium-webgl2 quota degradation pointer-practice
+      - name: Firefox WebGL2 and native replay on virtual X11
+        env:
+          KF_WEB_FIREFOX_HEADED: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth libegl-mesa0 libgl1-mesa-dri
+          xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' node web/tests/browser.mjs smoke firefox-webgl2

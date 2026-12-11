@@ -16,7 +16,9 @@ const profiles = [
 async function ready(page, origin, backend) {
   await page.goto(testURL(origin, backend), { waitUntil: 'domcontentloaded' });
   return page.waitForFunction(() => {
-    const backend = document.querySelector('#render-status')?.dataset.backend;
+    const status = document.querySelector('#render-status');
+    const backend = status?.dataset.backend;
+    if (backend === 'none' || backend === 'lost') return { backend, error: status.textContent };
     const mark = performance.getEntriesByName('kf-first-interactive', 'mark')[0];
     return backend && mark && { backend, interactiveMs: mark.startTime };
   }).then(value => value.jsonValue());
@@ -132,7 +134,7 @@ async function smoke(profile, origin, scratch) {
       });
     }
     const timing = await ready(page, origin, backend);
-    assert.equal(timing.backend, backend);
+    assert.equal(timing.backend, backend, timing.error);
     assert.equal(await page.evaluate(() => crossOriginIsolated), true);
     if (backend === 'webgpu') {
       const adapter = await page.evaluate(() => window.trainerAdapter);
