@@ -1,8 +1,11 @@
-//! `kf-cli` v0 (ARCHITECTURE.md §2, ROADMAP M4): headless tools for raw logs
-//! and session bundles. Arguments are parsed by hand (std only). Exit codes:
-//! 0 success, 1 failure (or validation errors), 2 bad command line.
+//! `kf-cli` v0 (ARCHITECTURE.md §2, ROADMAP M4, M6): headless tools for raw
+//! logs and session bundles, and for capturing input into one. Arguments are
+//! parsed by hand (std only). Exit codes: 0 success, 1 failure (or validation
+//! errors), 2 bad command line.
 
 mod bench;
+mod capture;
+mod capture_session;
 mod replay;
 
 use kf_store::{DERIVED, MANIFEST, Recovery, SIDECAR};
@@ -40,13 +43,31 @@ usage: kf-cli <command> [arguments]
         [--fsync-ms 1000] [--flush-ms 100]
                                         synthetic telemetry run (N9a); JSON on stdout,
                                         progress lines on stderr
+  capture caps                          what can be captured here, as JSON; opens nothing
+  capture record --backend B [--backend B2 ...] --seconds S [--events N] --out DIR
+                 [--declare KEY=VALUE ...] [--include-device]
+                                        record mouse input into DIR/sessions/<session-id>/
+                                        (new, and not where git would see it: capture/...);
+                                        JSON summary; exit 1 unless valid and completed (it
+                                        ends early when every backend is gone)
+  capture clock <session-dir> [--out FILE] [--include-device]
+                                        E0 clock statistics per source, as JSON
+  capture fidelity <session-dir> [--include-device]
+                                        E1 comparison with the recorded test pattern and
+                                        with device reports, as JSON
 
+--include-device adds mouse names and USB ids, GPU ids and drivers, and the declared
+mouse_model, firmware and gpu; nothing else identifies a device.
+--declare states what cannot be read here: cpi, polling_hz, mouse_model, firmware, gpu,
+os_version, kernel, session_type, desktop, refresh_hz, pointer_accel. Reports list under
+\"missing\" what is neither read nor declared, and under \"withheld\" what
+--include-device would show.
 A session-dir with a raw.recovered.json sidecar is read as its recovered stream.
 ";
 
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 11] = [
     "validate", "inspect", "dump", "recover", "export", "pack", "unpack", "replay", "golden",
-    "bench",
+    "bench", "capture",
 ];
 
 type Res<T = ExitCode> = Result<T, Box<dyn Error>>;
@@ -130,6 +151,9 @@ fn run(args: &[String]) -> Res {
     if matches!(cmd.as_str(), "help" | "-h" | "--help") {
         print!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
+    }
+    if cmd == "capture" {
+        return capture::run(rest);
     }
     let flags: &[&str] = match cmd.as_str() {
         "pack" => &["-o"],

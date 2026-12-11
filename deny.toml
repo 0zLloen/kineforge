@@ -25,6 +25,16 @@ unused-allowed-license = "allow"
 # Workspace crates are unpublished (publish = false) and have no licence yet.
 private = { ignore = true }
 
+# Dynamic loading for Vulkan and Wayland in the native renderer stack.
+[[licenses.exceptions]]
+crate = "libloading@=0.8.9"
+allow = ["ISC"]
+
+# Embedded egui fonts. Keep their license texts with the native release notices.
+[[licenses.exceptions]]
+crate = "epaint_default_fonts@=0.37.0"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

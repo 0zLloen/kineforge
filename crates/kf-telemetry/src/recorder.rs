@@ -34,7 +34,7 @@
 use crate::format::{FILE_HEADER, Kind, Layout, MAX_PAYLOAD, write_chunk};
 use crate::json::{SessionEnd, SessionHeader, to_value};
 use crate::record::{
-    Commit, EncodeError, Record, annotation_len, encode_annotation, encode_commit, encode_fixed,
+    EncodeError, Record, annotation_len, encode_annotation, encode_commit, encode_fixed,
     encode_json,
 };
 use kf_core::{Annotation, GapReason, Nanos, SourceId};
@@ -80,14 +80,14 @@ impl KindBuf {
 }
 
 /// Recorder state at a group boundary.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Mark {
     /// File offset just after the group.
     end: u64,
     /// Chunks emitted up to it.
     chunks: u64,
-    counts: BTreeMap<Kind, u64>,
-    last_seq: BTreeMap<SourceId, u32>,
+    counts: Vec<(Kind, u64)>,
+    last_seq: Vec<(SourceId, u32)>,
     last_frame: Option<u64>,
     last_tick: Option<u64>,
 }
@@ -125,6 +125,9 @@ pub struct Recorder {
     dropped_chunks: u64,
     /// Group boundaries not yet confirmed written (see [`Recorder::written`]).
     marks: VecDeque<Mark>,
+    /// Storage from a confirmed, superseded boundary for the next snapshot.
+    spare_mark: Option<Mark>,
+    commit_payload: Vec<u8>,
 }
 
 impl Recorder {
@@ -145,8 +148,10 @@ impl Recorder {
             chunks_emitted: 0,
             dropped_chunks: 0,
             marks: VecDeque::new(),
+            spare_mark: None,
+            commit_payload: Vec::new(),
         };
-        r.marks.push_back(r.mark());
+        r.marks.push_back(Mark::default());
         r.push(Record::Json {
             kind: Kind::SessionHeader,
             value: to_value(header),
@@ -155,15 +160,19 @@ impl Recorder {
         Ok(r)
     }
 
-    fn mark(&self) -> Mark {
-        Mark {
-            end: self.bytes_written,
-            chunks: self.chunks_emitted,
-            counts: self.counts.clone(),
-            last_seq: self.last_seq.clone(),
-            last_frame: self.last_frame,
-            last_tick: self.last_tick,
-        }
+    fn mark(&mut self) -> Mark {
+        let mut mark = self.spare_mark.take().unwrap_or_default();
+        mark.end = self.bytes_written;
+        mark.chunks = self.chunks_emitted;
+        mark.counts.clear();
+        mark.counts
+            .extend(self.counts.iter().map(|(&kind, &n)| (kind, n)));
+        mark.last_seq.clear();
+        mark.last_seq
+            .extend(self.last_seq.iter().map(|(&id, &seq)| (id, seq)));
+        mark.last_frame = self.last_frame;
+        mark.last_tick = self.last_tick;
+        mark
     }
 
     /// Buffers one record. `commit` and `session_end` are written by
@@ -245,45 +254,63 @@ impl Recorder {
     /// (preceded by the file header in the first group). Empty if nothing
     /// was buffered since the last cut.
     pub fn cut(&mut self, now: Nanos) -> Vec<u8> {
-        self.group(now, false)
+        let mut out = Vec::new();
+        self.cut_into(now, &mut out);
+        out
     }
 
-    fn group(&mut self, now: Nanos, force: bool) -> Vec<u8> {
+    /// Like [`Recorder::cut`], replacing `out` while reusing its capacity.
+    pub fn cut_into(&mut self, now: Nanos, out: &mut Vec<u8>) {
+        self.group(now, false, out);
+    }
+
+    fn group(&mut self, now: Nanos, force: bool, out: &mut Vec<u8>) {
+        out.clear();
         self.last_cut = now;
         if !force && !self.has_records() {
-            return Vec::new();
+            return;
         }
-        let mut out = Vec::new();
         if self.first {
             out.extend_from_slice(&FILE_HEADER);
             self.first = false;
         }
         for (kind, payload) in self.declarations.drain(..) {
-            write_chunk(&mut out, kind, 1, &payload);
+            write_chunk(out, kind, 1, &payload);
             self.chunks_emitted += 1;
         }
         for (&kind, buf) in &mut self.bufs {
-            for (payload, n) in buf.chunks.drain(..) {
+            for (payload, n) in &buf.chunks {
                 // A chunk opened for a record that then failed to encode.
-                if n > 0 {
-                    write_chunk(&mut out, kind, n, &payload);
+                if *n > 0 {
+                    write_chunk(out, kind, *n, payload);
                     self.chunks_emitted += 1;
+                }
+            }
+            if kind.layout() == Layout::Json {
+                buf.chunks.clear();
+            } else {
+                // Keep the usual single chunk warm without retaining a large
+                // one-off backlog of chunks after cutting an unusual group.
+                buf.chunks.truncate(1);
+                if let Some((payload, n)) = buf.chunks.first_mut() {
+                    payload.clear();
+                    *n = 0;
                 }
             }
             buf.records = 0;
         }
-        let commit = Commit {
-            t_ns: now,
-            tick: self.last_tick,
-            frame: self.last_frame,
-            sources: self.last_seq.iter().map(|(&s, &q)| (s, q)).collect(),
-        };
-        write_chunk(&mut out, Kind::Commit, 1, &encode_commit(&commit));
+        encode_commit(
+            now,
+            self.last_tick,
+            self.last_frame,
+            self.last_seq.iter().map(|(&source, &seq)| (source, seq)),
+            &mut self.commit_payload,
+        );
+        write_chunk(out, Kind::Commit, 1, &self.commit_payload);
         self.chunks_emitted += 1;
         self.bytes_written += out.len() as u64;
         let mark = self.mark();
         self.marks.push_back(mark);
-        out
     }
 
     /// The storage side has appended everything up to `file_len` (the
@@ -292,7 +319,7 @@ impl Recorder {
     /// `file_len` is kept, since [`Recorder::writer_lost`] may still need it.
     pub fn written(&mut self, file_len: u64) {
         while self.marks.len() > 1 && self.marks[1].end <= file_len {
-            self.marks.pop_front();
+            self.spare_mark = self.marks.pop_front();
         }
     }
 
@@ -316,8 +343,8 @@ impl Recorder {
         self.dropped_chunks += self.chunks_emitted - m.chunks;
         self.chunks_emitted = m.chunks;
         self.bytes_written = m.end;
-        self.counts = m.counts;
-        self.last_seq = m.last_seq;
+        self.counts = m.counts.into_iter().collect();
+        self.last_seq = m.last_seq.into_iter().collect();
         self.last_frame = m.last_frame;
         self.last_tick = m.last_tick;
         self.declarations.clear();
@@ -359,7 +386,8 @@ impl Recorder {
         end.dropped_chunks = self.dropped_chunks;
         let payload = encode_json(Kind::SessionEnd, &to_value(&end))?;
         // The final group always carries a commit, even when empty.
-        let mut out = self.group(now, true);
+        let mut out = Vec::new();
+        self.group(now, true, &mut out);
         write_chunk(&mut out, Kind::SessionEnd, 1, &payload);
         Ok(out)
     }

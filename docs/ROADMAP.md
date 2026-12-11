@@ -30,7 +30,7 @@ architecture is approved. "H1" etc. refer to hardware classes in
 
 ## M0 — Foundational research ✅ (this deliverable)
 
-Acceptance: the ten documents exist; decisive claims verified against primary sources; open questions listed with verification procedures; **your review and approval of STACK_DECISION.md and ARCHITECTURE.md** (approved 2026-11-22); answers to STACK_DECISION.md §6 — items 2–8 still open, each needed only by the milestone that uses it (web accessibility and hosting: M8; Linux input permissions: M6a research mode; name: before any public repo or package; toolchain install: M1; Aimlabs: AL-E experiments only; ODD questions: M2/M11).
+Acceptance: the ten documents exist; decisive claims verified against primary sources; open questions listed with verification procedures; **your review and approval of STACK_DECISION.md and ARCHITECTURE.md** (approved 2026-11-22); answers to STACK_DECISION.md §6 — items 2, 4, 5, 7 and 8 still open, each needed only by the milestone that uses it (web accessibility and hosting: M8; name: before any public repo or package; Aimlabs: AL-E experiments only; ODD questions: M2/M11).
 
 ## M1 — Toolchain, workspace, cross-target CI ✅
 
@@ -88,11 +88,71 @@ Both: nothing on the capture path blocks — per-source rings with atomic drop a
 
 **Acceptance (E0, E1):** clock characterisation fixtures for every path on H1; with uinput (available via ACL) and, if acquired, an RP2040 HID count source: Σ counts exact for every `os_raw_counts` path, scaling/acceleration detected and labelled for others; provenance in every session header.
 
+**Status 2026-12-11: implemented; not done.** What is left: an admissible E0 and dual-source ratio test with a real mouse on H1 (a pilot and two formal runs are done, EXPERIMENT_PLAN.md E0/E1: X11 against hidraw `clean` in all three, every event equal apart from hidraw's all-zero reports and the ends of the pilot; E0 accepts the unknown firmware version for this H1 mouse as a documented exception, and each formal run has fewer than E0's 100 000 events per path), evdev (needs the udev rule installed), a browser run, and a CI run (the first on Windows and macOS). `kf-input` has the wait-free rings, intake, capability report, and backends for evdev, hidraw and X11 (Linux), Raw Input (Windows), IOHID (macOS) and Pointer Lock (browser), plus the Wayland decoder; `kf-cli capture caps | record | clock | fidelity` records sessions and computes the E0 and E1 reports; `tools/web-probe` is a plain-JavaScript page for the browser part of E0 (browser E1 has no tool yet). **E1 so far** (X11, uinput test mouse verified detached from the pointer before every pattern, motion only): 5 323 of 5 323 reports exact up to 1 kHz, cumulative error 0 (EXPERIMENT_PLAN.md E1); every session header carries provenance and lists the environment facts nobody supplied, and each X11 source's declaration carries its device's libinput acceleration. **Never run on real input:** evdev, Wayland, Windows, macOS and the browser backend; the last three are compile-checked and linted, with host tests of their decoders. Privacy: no node with a keyboard collection or keyboard key is ever opened; reports and fixtures hold statistics only, and device identity only on request; `record` refuses an output directory that git would see. Deviations: a scoped udev rule instead of group membership (STACK_DECISION.md §6 item 3; the user installs it); the macOS default stays undecided (X-M1), only IOHID is built and it never prompts; no Wayland or winit source (no window before M7); Linux and macOS threads run at normal priority and say so; wheel input is not captured (unit unspecified); no sim ring or per-frame messages yet (M7); `RIDEV_NOLEGACY` is not used (M7); `kf-input` depends on `kf-telemetry` (declarations and records); unsafe code is confined to `windows.rs`, `macos.rs` and one ioctl in `linux/evdev.rs`. A five-lens design review produced the second design revision; a code review's 30 findings (16 of them reproduced by a verifier) were addressed, and a second pass re-verified those fixes and found 9 more (among them two false `clean` verdicts of the ratio test), fixed with regression tests. The ratio test was then reworked (it estimates the lag first) after a third check found more wrong verdicts; three verifiers ran about 120 000 simulated pairs and 66 mutations against the rework and found no high-severity defect; what they did find was fixed or, where the values cannot decide, documented. None of the thresholds is calibrated on recorded streams yet.
+
 ## M7 — Native vertical slice (minimal prototype, part 1)
 
 - winit window + thin wgpu renderer (instanced targets, crosshair, environment), egui HUD/settings, present-mode selection, `desired_maximum_frame_latency = 1` default, frame statistics recorded; static-flick scenario end to end with KFLOG recording.
 
 **Acceptance:** N1, N2 (Fifo), N5 (headless input→sim→encode loop) on H1 @ 165 Hz, N6 measured; EXPERIMENT_PLAN E11 (render–sim geometric consistency) passes on Vulkan (and DX12/Metal in CI); session validates and replays bit-identically (drain-faithful) in `kf-cli`.
+
+**Status 2026-12-11. Complete.** `kf-render` draws the arena, instanced
+sphere targets and pixel-snapped crosshair from a `kf-core` `SceneView`.
+`kf-trainer` opens a winit window with an egui HUD, sensitivity and vertical
+FOV controls, and present-mode selection. FIFO with desired maximum frame
+latency 1 is the default. The trainer records host CPU frame timing and
+leaves hardware presentation timestamps unknown. The wgpu version comparison
+is in STACK_DECISION.md §7.
+
+- Preview with `cargo run --locked -p kf-trainer`. The preview opens a window
+  without starting input capture.
+- Generate a scripted static-flick KFLOG with
+  `cargo run --locked -p kf-trainer -- --synthetic <output-directory>`.
+  The command prints the session directory for `kf-cli validate` and
+  `kf-cli replay`. The scripted session validated without warnings and
+  replayed identically across 168 frames and 32 shots.
+- The initial live path uses one selected X11 device. On Linux X11, launch
+  with `--x11-device ID` and choose **Start recording** in the focused window.
+  Esc, focus loss and trial completion end capture. The trainer saves sessions
+  under the user's private KineForge data directory. If the standard data
+  directory is inside a Git working tree, set `XDG_DATA_HOME` to a private
+  location outside that tree. On H1, one selected X11 source produced 9 408
+  motion records and 46 shots. The private session validated and replayed all
+  3 615 frames bit-identically. Windows, macOS and Wayland live integration
+  remain open.
+
+The E11 readback test passed at 16:9, 16:10, 4:3 and 21:9 with even and odd
+surface dimensions on H1 Vulkan, Windows DX12 through WARP, and macOS
+Metal. [Windows and macOS E11 CI](https://github.com/0zLloen/kineforge/actions/runs/48814974084)
+The renderer also passed the
+`wasm32-unknown-unknown` compile check. The trainer passed compile checks for
+`x86_64-pc-windows-msvc` and `aarch64-apple-darwin`.
+
+The trainer caches HUD meshes and GPU uploads between repaints and draws the
+HUD in the scene pass. The synthetic timing command exercises input, sim,
+recorder and renderer together. The short H1 fullscreen run met the N1
+number at 1.335 ms CPU p99. Its frame-interval p99 was 7.877 ms against the
+6.667 ms N2 budget. See PERFORMANCE_PLAN.md §7 for the mixed-focus
+five-minute result and the clear-only diagnosis. On H1, the usual N2 misses
+come from wgpu's Vulkan submission-fence wait, with occasional longer stalls
+in `vkQueuePresentKHR`. In §7.2, 1 871 of 1 877 moderate host misses retained
+one-refresh Vulkan completion spacing. The Linux Vulkan/X11 FIFO path now
+schedules redraws at the monitor's refresh period. In the five-minute H1
+foreground run, CPU p99 was 0.462 ms, frame-start p99 was 6.105 ms, and zero
+of 49 500 intervals exceeded 9.091 ms. Both foreground budgets passed and
+the recording validated and replayed bit-identically (PERFORMANCE_PLAN.md
+§7.3). With eight background CPU workers the frame-start p99 rose to
+6.929 ms while the long-interval rate stayed within budget (§7.4). Two
+Cinnamon hide/restore cycles returned to roughly 6.080 ms p99, with no
+post-restore intervals over 9.091 ms (§7.5). The five-minute eight-worker
+rerun with `--realtime-render` passed both N2 limits at 6.075 ms frame-start
+p99 and zero long intervals in 49 500 focused frames (§7.6). N5 measured
+zero allocations in 4 950 frames each at 1 kHz and 8 kHz, including repeated
+KFLOG group encoding (§7.7). N6 measured 204 requests and 68 973 requested
+bytes per frame at p99 for the renderer and HUD together (§7.8). H1 has no
+optical equipment available. The approved M7 exception covers the panel
+cadence cross-check, and physical scanout remains unmeasured (§7.9).
+The M6 hardware validation remains open.
 
 ## M8 — Web vertical slice on static hosting (minimal prototype, part 2)
 

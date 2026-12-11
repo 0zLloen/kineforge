@@ -1,4 +1,6 @@
 /target
+# Recorded mouse input (`kf-cli capture record`) stays local.
+/capture/
 # Private: file-level inventory of a third-party install (AIMLABS_RESEARCH.md §6.4). Never publish.
 /research/notes/aimlabs.md
 __pycache__/

@@ -1,0 +1,30 @@
+[package]
+name = "kf-trainer"
+description = "KineForge native static flick trainer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+alloc-probe = ["dep:allocation-counter"]
+
+[dependencies]
+allocation-counter = { version = "=0.8.1", optional = true }
+egui = { version = "0.37", features = ["default_fonts"] }
+egui-wgpu = { version = "0.37", default-features = false }
+egui-winit = { version = "0.37", default-features = false, features = ["x11", "wayland"] }
+kf-core = { path = "../kf-core" }
+kf-input = { path = "../kf-input" }
+kf-render = { path = "../kf-render" }
+kf-sim = { path = "../kf-sim", features = ["serde"] }
+kf-store = { path = "../kf-store" }
+kf-telemetry = { path = "../kf-telemetry" }
+pollster = "0.4"
+rtrb = "0.3"
+serde_json = "1"
+wgpu.workspace = true
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }

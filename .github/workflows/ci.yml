@@ -25,6 +25,18 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: N5 steady-state allocation guard
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo test --locked -p kf-trainer --features alloc-probe n5_steady_state_allocations -- --nocapture
+      - name: E11 DX12 readback with WARP
+        if: matrix.os == 'windows-2025'
+        env:
+          KF_E11_WARP: '1'
+          WGPU_DX12_COMPILER: fxc
+        run: cargo test --locked -p kf-render --test e11 -- --ignored --exact e11_static_flick_projection --nocapture
+      - name: E11 Metal readback
+        if: matrix.os == 'macos-15'
+        run: cargo test --locked -p kf-render --test e11 -- --ignored --exact e11_static_flick_projection --nocapture
 
   portable:
     name: wasm32, no_std, lint gates, reproducibility, C oracle, KFLOG parity
@@ -32,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
-      - run: cargo check --locked --target wasm32-unknown-unknown -p kf-core -p kf-dirgain -p kf-sim -p kf-telemetry
+      - run: cargo check --locked --target wasm32-unknown-unknown -p kf-core -p kf-dirgain -p kf-input -p kf-render -p kf-sim -p kf-telemetry
       - run: cargo check --locked --target thumbv7em-none-eabihf -p kf-dirgain
       - run: ci/clippy-canary.sh
       - run: ci/reproducible.sh
