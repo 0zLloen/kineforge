@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101619">
+  <title>KineForge · Static Flick</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <p class="wordmark">KineForge</p>
+        <h1>Static Flick</h1>
+      </div>
+      <dl class="readouts" aria-label="Trial statistics">
+        <div><dt>Hits / shots</dt><dd id="shots">0 / 0</dd></div>
+        <div><dt>Score</dt><dd id="score">—</dd></div>
+        <div><dt>Frame cadence</dt><dd id="cadence">—</dd></div>
+      </dl>
+    </header>
+    <section aria-label="Static-flick arena" class="trainer">
+      <div id="arena" class="arena">
+        <canvas tabindex="-1" aria-label="Static-flick arena"></canvas>
+        <p id="arena-message" class="arena-message">Connecting to the graphics device…</p>
+      </div>
+      <div class="trainer-controls">
+        <div class="actions">
+          <button type="button" class="primary" id="start-session" disabled>Run scripted trial</button>
+          <button type="button" id="practice-pointer" disabled>Practice with mouse</button>
+          <button type="button" id="stop-session" disabled>End trial</button>
+          <button type="button" id="retry-render" hidden>Retry graphics</button>
+        </div>
+        <p id="render-status" role="status" data-backend="pending">Checking WebGPU</p>
+      </div>
+    </section>
+    <div class="panels">
+      <section class="panel" aria-labelledby="session-heading">
+        <h2 id="session-heading">Sessions</h2>
+        <p id="record-status" role="status" data-state="idle">Checking browser storage…</p>
+        <p id="missing-recordings" role="status" hidden></p>
+        <label for="saved-sessions">Local recordings</label>
+        <select id="saved-sessions" disabled><option value="">No saved sessions</option></select>
+        <div class="actions">
+          <button type="button" id="export-session" disabled>Export session</button>
+          <button type="button" id="persist-storage" disabled>Keep local recordings</button>
+        </div>
+        <label for="import-session">Inspect a session file</label>
+        <input type="file" id="import-session" accept=".kfz,.kflog" disabled>
+        <p id="import-result" role="status"></p>
+      </section>
+      <section class="panel" aria-labelledby="tools-heading">
+        <h2 id="tools-heading">Browser capabilities</h2>
+        <dl class="capabilities">
+          <dt>Graphics</dt><dd id="gpu-capability">Checking…</dd>
+          <dt>Cross-origin isolation</dt><dd id="clock-capability">Checking…</dd>
+          <dt>Pointer Lock</dt><dd id="pointer-capability">Checking…</dd>
+          <dt>Offline</dt><dd id="offline-capability">Checking…</dd>
+        </dl>
+        <details>
+          <summary>Sensitivity calculator</summary>
+          <form id="sensitivity">
+            <label>° per count<input name="degrees" type="number" min="0" step="any" value="0.04" required></label>
+            <label>Sensitivity<input name="sensitivity" type="number" min="0" step="any" value="1" required></label>
+            <label>CPI<input name="cpi" type="number" min="0" step="any" value="800" required></label>
+            <output id="distance" aria-live="polite"></output>
+          </form>
+        </details>
+      </section>
+    </div>
+    <noscript>Enable JavaScript to run the trainer and inspect local sessions.</noscript>
+  </main>
+</body>
+</html>

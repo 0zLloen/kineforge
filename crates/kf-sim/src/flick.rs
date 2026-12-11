@@ -17,6 +17,13 @@ pub const SCENARIO_VERSION: u32 = 1;
 /// Most targets alive at once (bounds per-tick work and the buffers).
 pub const MAX_CONCURRENT: u32 = 64;
 
+/// Seed used for new static-flick trainer sessions and the preview.
+pub const DEFAULT_SEED: u64 = 0x4b46_4c4f_4700_0007;
+/// Vertical field of view of the static-flick trainer, in degrees.
+pub const DEFAULT_VERTICAL_FOV_DEG: f64 = 55.0;
+/// Base yaw and pitch rotation per count in the static-flick trainer.
+pub const DEFAULT_RAD_PER_COUNT: f64 = 0.04_f64.to_radians();
+
 /// Static-flick parameters. Every field is required in a header and unknown
 /// fields are refused: the config is closed, versioned by the scenario
 /// version (no defaults are filled in, so a recorded config means what it

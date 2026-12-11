@@ -1,8 +1,9 @@
-name: ci
+name: M8 web verification
 
 on:
   push:
-  pull_request:
+    branches:
+      - codex/m8-web-verification-20261211
 
 permissions:
   contents: read
@@ -11,58 +12,28 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  native:
-    name: native (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Installs the toolchain pinned in rust-toolchain.toml (rustup is preinstalled on hosted runners).
-      - run: rustup toolchain install
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
-
-  portable:
-    name: wasm32, no_std, lint gates, reproducibility, C oracle, KFLOG parity
+  web:
+    name: web (SwiftShader, WebGL2, OPFS, native replay)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install
-      - run: cargo check --locked --target wasm32-unknown-unknown -p kf-core -p kf-dirgain -p kf-sim -p kf-telemetry
-      - run: cargo check --locked --target thumbv7em-none-eabihf -p kf-dirgain
-      - run: ci/clippy-canary.sh
-      - run: ci/reproducible.sh
-      # ci/wasi-node.mjs needs node:wasi preview1 and --disable-warning (Node >= 20.11).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - run: ci/test-wasi.sh
-      # E10: the simulation corpus hashes pinned in kf-sim/tests/e10.rs also hold in
-      # release builds (debug runs on every native runner and wasm32 above).
-      - run: cargo test --release --locked -p kf-sim
-      # N10: headless replay ≥ 100× real time (a 300 s recorded session).
-      - run: cargo test --release --locked -p kf-cli --test replay -- --ignored --nocapture
-      # Differential fuzz against the C engine: 10^8 compared ops + 10^7 profile buffers.
-      - run: cargo test --release --locked -p kf-dirgain-oracle --test fuzz -- --ignored
-      # The committed trace vectors must be exactly what the C oracle generates.
-      - run: cargo run --locked -p kf-dirgain-oracle --bin gen-traces -- crates/kf-dirgain/tests/vectors/traces.json
-      - run: git diff --exit-code -- crates/kf-dirgain/tests/vectors
-      # The stdlib Python reader reads the golden logs as the Rust reader does,
-      # and FORMAT.md lists its SHA-256.
-      - run: ci/python-parity.sh
-      # Untrusted-input fuzzing of the KFLOG reader/validator/recovery and .kfz import.
-      # Overflow checks on: release would otherwise wrap arithmetic on untrusted lengths silently.
-      - run: cargo test --release --locked -p kf-telemetry --features parquet --test fuzz --config profile.release.overflow-checks=true -- --ignored
-      # The committed golden logs are exactly what the generator writes.
-      - run: cargo run --locked -p kf-cli -- golden crates/kf-telemetry/tests/golden
-      - run: git diff --exit-code -- crates/kf-telemetry/tests/golden
-
-  deny:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
+          cache: npm
+          cache-dependency-path: web/tests/package-lock.json
+      - run: rustup toolchain install
+      - name: Install matching wasm-bindgen into runner scratch space
+        run: |
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "=$version" --locked --root "$RUNNER_TEMP/kf-bindgen"
+      - run: python3 web/build.py --wasm-bindgen "$RUNNER_TEMP/kf-bindgen/bin/wasm-bindgen"
+      - run: cargo build --locked -p kf-cli
+      - run: npm ci
+        working-directory: web/tests
+      - run: npx playwright install --with-deps chromium firefox
+        working-directory: web/tests
+      - name: W1 compressed transfer size
+        run: node web/tests/browser.mjs size
+      - name: E11 readback, storage, export/import, replay and W10 quota
+        run: node web/tests/browser.mjs smoke

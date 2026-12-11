@@ -25,6 +25,8 @@ pub mod reader;
 pub mod record;
 pub mod recorder;
 pub mod recover;
+#[cfg(feature = "replay")]
+pub mod replay;
 pub mod validate;
 
 pub use format::Kind;

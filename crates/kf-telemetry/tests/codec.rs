@@ -307,6 +307,39 @@ fn large_kinds_split_into_chunks_of_at_most_1_mib() {
 }
 
 #[test]
+fn cut_into_replaces_previous_group_and_reuses_output() {
+    let header = header();
+    let mut owned = Recorder::new(&header, FlushPolicy::default()).unwrap();
+    let mut reusable = Recorder::new(&header, FlushPolicy::default()).unwrap();
+    let mut output = Vec::with_capacity(4096);
+    let capacity = output.capacity();
+    output.push(0xff);
+
+    for seq in 0..6 {
+        let now = Nanos(i64::from(seq));
+        let motion = Record::Motion(Motion {
+            t_ns: now,
+            src_ts_ns: None,
+            dx: 1,
+            dy: 0,
+            seq,
+            source: 0,
+            flags: 0,
+        });
+        owned.push(motion.clone()).unwrap();
+        reusable.push(motion).unwrap();
+        reusable.cut_into(now, &mut output);
+        assert_eq!(output, owned.cut(now));
+        assert_eq!(output.capacity(), capacity);
+        reusable.written(reusable.bytes_written());
+    }
+
+    reusable.cut_into(Nanos(6), &mut output);
+    assert!(output.is_empty());
+    assert_eq!(output.capacity(), capacity);
+}
+
+#[test]
 fn flush_policy() {
     let mut r = Recorder::new(
         &header(),

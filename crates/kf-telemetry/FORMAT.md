@@ -147,8 +147,13 @@ filling it exactly; `record_count` must equal their number.
 | 24 + `len` | 0–7 bytes | zero pad to the next multiple of 8 |
 
 Fewer than 24 bytes left for a record header, or text plus padding running
-past the payload, is undecodable. Gap annotations (`code` 0x0001–0x00FF) say
-`lost` seqs of `source` starting at `first_seq` never arrived.
+past the payload, is undecodable. Gap annotations (`code` 0x0001–0x00FF) with a
+known `lost` name `lost` seqs of `source` starting at `first_seq`: absent from
+the log, or for `sim_queue_overflow` logged but never given to the
+simulation. With unknown `lost`, `first_seq` is only a position, the
+source’s next seq when the loss was noticed; the loss may lie outside `seq`
+(`kernel_dropped`, `device_removed`), so a record with seq `first_seq` may
+follow.
 
 ## 6. JSON kinds
 
