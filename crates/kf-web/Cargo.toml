@@ -1,0 +1,38 @@
+[package]
+name = "kf-web"
+description = "KineForge static-flick browser trainer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["webgpu", "webgl2"]
+webgpu = ["wgpu/webgpu"]
+webgl2 = ["wgpu/webgl"]
+
+[dev-dependencies]
+kf-core = { path = "../kf-core", features = ["serde"] }
+kf-sim = { path = "../kf-sim", features = ["serde"] }
+kf-telemetry = { path = "../kf-telemetry", features = ["replay"] }
+libm = "=0.2.16"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+kf-core = { path = "../kf-core", features = ["serde"] }
+kf-sim = { path = "../kf-sim", features = ["serde"] }
+kf-telemetry = { path = "../kf-telemetry", features = ["replay"] }
+libm = "=0.2.16"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+kf-render = { path = "../kf-render" }
+wgpu = { workspace = true, features = ["std", "wgsl"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = ["HtmlCanvasElement", "Performance", "Window", "console"] }

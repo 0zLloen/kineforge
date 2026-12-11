@@ -160,6 +160,25 @@ The M6 hardware validation remains open.
 
 **Acceptance:** W1 size measured (single vs dual artifact decided on data) and ≤ ceiling; W2/W3 load times; Playwright smoke in CI (WebGPU-SwiftShader + WebGL2: render, readback hash, OPFS write/read, export); a session exported from Chromium and Firefox replays bit-identically in native `kf-cli`; EXPERIMENT_PLAN E11 passes on WebGPU-SwiftShader and WebGL2; the degradation matrix (WEB_PLATFORM_RESEARCH.md §2.9) is implemented and W10 (quota exhaustion) passes; browser experiments X-B1, X-B5, X-B7 run and recorded.
 
+**Status 2026-12-11. Complete and deployed.**
+The trainer starts with scripted input and records to OPFS. Pointer Lock
+practice is explicitly selected and stays outside the session log. The
+build output is ready for Cloudflare Pages, with a loopback preview using
+the same browser policies. The single dual-backend artifact is 1.29 MB
+Brotli. Chromium WebGPU and WebGL2 pass E11. Chromium and Firefox exports
+match native replay bit for bit. The isolated verification branch passed the
+Chromium and Firefox jobs, including forced quota exhaustion and the
+fallback checks. [GitHub Actions run 48821944763](https://github.com/0zLloen/kineforge/actions/runs/48821944763)
+
+The public demo runs on GitHub Pages from the `codex/m8-pages` build-only
+branch at commit `8a7addd`. Build `3a73d66233db3915` uses the browser's
+reduced timing precision on this host. The live smoke verified the served
+assets, scripted recording and export, bit-identical native replay, and
+an offline reload. [Live demo](https://0zlloen.github.io/kineforge/) · [Published build](https://github.com/0zLloen/kineforge/tree/codex/m8-pages)
+
+See PERFORMANCE_PLAN §8 and EXPERIMENT_PLAN §P for timings, quota recovery,
+and X-B1/X-B5/X-B7. The M6 hardware validation remains open.
+
 ## M9 — Analytics v1 (`kf-analytics`)
 
 Flick segmentation, endpoint error (along/across), overshoot, submovements, reaction time, Fitts throughput (W_e = 4.133·SD), tracking RMS error / time-on-target / lag, directional bias with CIs.

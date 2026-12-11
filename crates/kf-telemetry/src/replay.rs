@@ -1,15 +1,15 @@
-//! `kf-cli replay`: re-simulates a session from its raw log, frame by frame
+//! Re-simulates a session from its raw log, frame by frame
 //! (DATA_SPECIFICATION.md §9.1), and compares every regenerated
 //! `sim_control`, `sim_camera`, `sim_target` and `sim_shot` record with the
 //! logged one. Memory stays bounded: the log is read group by group.
 
+use crate::format::Kind;
+use crate::json::{SessionHeader, SourceDeclaration};
+use crate::reader::GroupReader;
+use crate::record::Record;
 use kf_core::{SimCamera, SimShot, SimTarget, SourceId, Units, ValueScale};
 use kf_sim::replay::{Item, Mismatch, Replay, Report};
 use kf_sim::{Attempt, FlickConfig, Scenario, SimConfig, SimRecord};
-use kf_telemetry::format::Kind;
-use kf_telemetry::json::{SessionHeader, SourceDeclaration};
-use kf_telemetry::reader::GroupReader;
-use kf_telemetry::record::Record;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -263,7 +263,7 @@ fn record_json(r: &Option<SimRecord>) -> Value {
 }
 
 /// The report as JSON (`kf-cli replay` output).
-pub fn report_json(x: &Replayed) -> Value {
+pub fn report_json(x: &Replayed, app: &str) -> Value {
     let r = &x.report;
     let mismatch = r.mismatch.as_ref().map(|m: &Mismatch| {
         json!({
@@ -289,7 +289,7 @@ pub fn report_json(x: &Replayed) -> Value {
         "scoring": {"model": "kf.flick.v1", "scoring_version": 1},
         "recorded_by": x.recorded_by,
         "gain_engine": x.gain_engine,
-        "replayed_by": {"name": "kf-cli", "version": env!("CARGO_PKG_VERSION")},
+        "replayed_by": {"name": app, "version": env!("CARGO_PKG_VERSION")},
         "attempts": r.attempts.iter().map(attempt_json).collect::<Vec<_>>(),
         "running_attempt": r.current.as_ref().map(attempt_json),
     })

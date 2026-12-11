@@ -15,14 +15,14 @@ path = "src/main.rs"
 
 [dependencies]
 kf-core = { path = "../kf-core", features = ["serde"] }
-kf-telemetry = { path = "../kf-telemetry", features = ["parquet"] }
+kf-telemetry = { path = "../kf-telemetry", features = ["parquet", "replay"] }
 kf-store = { path = "../kf-store" }
 kf-input = { path = "../kf-input" }
-kf-sim = { path = "../kf-sim", features = ["serde"] }
-kf-dirgain = { path = "../kf-dirgain" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [dev-dependencies]
+kf-sim = { path = "../kf-sim", features = ["serde"] }
+kf-dirgain = { path = "../kf-dirgain" }
 libm = "=0.2.16"
 
 # examples/e1_uinput.rs only.

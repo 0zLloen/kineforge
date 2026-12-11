@@ -5,6 +5,7 @@ use kf_core::{
     ClockKind, ClockMeaning, FrameTiming, InputEvent, LinearSensitivity, Nanos, Radians,
     SceneTarget, SceneView, ValueScale,
 };
+use kf_sim::flick::{DEFAULT_RAD_PER_COUNT, DEFAULT_SEED, DEFAULT_VERTICAL_FOV_DEG};
 use kf_sim::{Control, FrameIn, Scenario, Sim, SimConfig, SimRecord};
 use kf_store::{SessionWriter, WriterOptions};
 use kf_telemetry::format::Kind;
@@ -19,8 +20,6 @@ use std::path::{Path, PathBuf};
 #[cfg(all(test, feature = "alloc-probe"))]
 mod allocation_tests;
 
-pub const SEED: u64 = 0x4b46_4c4f_4700_0007;
-
 #[derive(Clone, Copy)]
 pub struct Settings {
     pub sensitivity: f64,
@@ -31,24 +30,23 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             sensitivity: 1.0,
-            vertical_fov_deg: 55.0,
+            vertical_fov_deg: DEFAULT_VERTICAL_FOV_DEG,
         }
     }
 }
 
 impl Settings {
     pub fn sim_config(self, value_scale: ValueScale) -> SimConfig {
-        let per_unit = 0.04_f64.to_radians();
         SimConfig::new(
             LinearSensitivity {
-                yaw_rad_per_unit: per_unit,
-                pitch_rad_per_unit: per_unit,
+                yaw_rad_per_unit: DEFAULT_RAD_PER_COUNT,
+                pitch_rad_per_unit: DEFAULT_RAD_PER_COUNT,
                 sens_x: self.sensitivity,
                 sens_y: self.sensitivity,
                 invert_y: false,
             },
             value_scale,
-            SEED,
+            DEFAULT_SEED,
         )
     }
 }

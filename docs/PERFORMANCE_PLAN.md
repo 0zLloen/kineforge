@@ -435,3 +435,62 @@ and accepted the optical panel-cadence cross-check as a documented M7
 hardware exception. The five-minute runs in §7.3 and §7.6 establish the H1
 host-side N2 result. The timing of physical scanout and whether individual
 stalls repeated a frame remain unmeasured. This exception applies to M7.
+
+## 8. M8 browser checks on H1 (2026-12-11)
+
+### 8.1 W1 transfer size and artifact selection
+
+Release Wasm built with the pinned Rust and wasm-bindgen, with size measured
+across the static shell, service worker, JavaScript and Wasm. Brotli uses
+quality 6. The dual build meets the 3 MB goal and 6 MB ceiling with both
+compressions. The WebGL2-only build saves about 50 kB Brotli. Keep the dual
+artifact so adapter selection can fall back without another download.
+
+| Artifact | Brotli (bytes) | gzip (bytes) | Uncompressed (bytes) |
+|---|---:|---:|---:|
+| WebGPU and WebGL2 | 1,293,377 | 1,603,375 | 5,499,573 |
+| WebGPU only | 406,553 | 475,850 | 1,582,376 |
+| WebGL2 only | 1,244,007 | 1,534,756 | 5,199,948 |
+
+### 8.2 W2 and W3 startup
+
+Playwright drives 20 fresh Chromium 158 contexts on H1, using SwiftShader
+and CDP set to 50 Mbit/s for the cold visit. The second navigation in each
+context runs offline through the installed service worker. Timing ends at
+the first rendered frame with the scripted trial control enabled. Use
+`node web/tests/browser.mjs benchmark` to rerun. A two-version offline
+check also confirmed the service-worker update waited for the open recording
+tab, then served the updated build offline in a new tab.
+
+| Check | Median | Maximum | Budget |
+|---|---:|---:|---:|
+| W2 cold at 50 Mbit/s | 332 ms | 340 ms | 4000 ms |
+| W3 offline service-worker cache | 128 ms | 135 ms | 1500 ms |
+
+### 8.3 E11, replay and W10
+
+The WebGPU runner uses Chromium's software Vulkan settings. [Chromium pixel tests](https://chromium.googlesource.com/chromium/src/%2B/master/content/test/gpu/gpu_tests/pixel_test_pages.py)
+
+Chromium WebGPU SwiftShader and WebGL2 ANGLE SwiftShader matched the E11
+reference projection in all eight size cases at each DPR. Readback hashes
+were `b8db43025e4b73ea` at DPR 1 and `f343866cdcd6e98d` at DPR 1.25 on both.
+Chromium and Firefox exports matched their OPFS source bytes after native
+unpack and replayed bit-identically. The browser import independently ran
+the same replay check.
+
+W10 forced Chromium's origin quota to 5,587,936 bytes in an incognito
+context. The export preserved 59 frames over 11 valid committed groups and
+reported nine dropped chunks and terminal `storage_error`. Native validation
+reported zero corrupt chunks.
+
+The CI snapshot passed Chromium 151 WebGPU and WebGL2 E11 and replay,
+Firefox 153 WebGL2 replay under Mesa on virtual X11, and the W10 check
+with 60 frames over 12 valid groups.
+[GitHub Actions run 48821944763](https://github.com/0zLloen/kineforge/actions/runs/48821944763)
+
+The frame cadence shown in the headless smoke is browser-scheduled. H1's
+physical refresh and the headed W4 budget require a separate measurement.
+For W9 fault-injection smoke, destroying the WebGPU device or losing the
+WebGL2 context during recording preserved the OPFS log in 29 ms and 128 ms,
+respectively, from the injected fault to readback. The graphics retry restored
+the trainer in both cases. W8 page-close durability has a separate procedure.

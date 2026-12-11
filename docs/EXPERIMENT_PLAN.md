@@ -342,6 +342,23 @@ hardware or an OS not available here.
 | X-B10 | macOS browser unadjusted units vs IOHID | hw |
 | **X-B11** | `pointerrawupdate` vs `pointermove` delivery relative to rAF | local-now |
 
+### M8 browser mechanism checks on H1 (2026-12-11)
+
+The scripted browser probes used Chromium 158 and Playwright Firefox 153.
+Pointer Lock requests and keyboard gestures ran against an isolated virtual
+X server. Clock measurements used synthetic pointer-event timestamps and
+`performance.now()` with and without COOP/COEP. No real mouse stream was
+recorded. Run `node web/tests/experiments.mjs` for the headless variant.
+
+| Experiment | Chromium 158 | Firefox 153 |
+|---|---|---|
+| X-B1 — Pointer Lock | The unadjusted request returned `NotSupportedError`. The adjusted request acquired the lock. | The unadjusted request returned `NotSupportedError`. The adjusted request acquired the lock. |
+| X-B5 — Smallest observed positive timestamp/clock step without → with isolation | 100 → 5 µs | 1000 → 20 µs |
+| X-B7 — Native Escape and rapid re-lock | Immediate re-lock returned `SecurityError`. Re-lock succeeded at 1316 ms. A burst of rapid requests reached Chromium's limit (`NotAllowedError`). | Immediate re-lock and all 12 rapid adjusted requests succeeded. |
+
+These checks describe the tested browser configurations. The physical mouse
+fidelity, provenance and browser validation in M6 remain open.
+
 **Cheapest first pass (recommended):** one recording session on this machine
 with hidraw as ground truth, run against `XI_RawMotion`, XI2 cursor motion
 and Chromium/Firefox Pointer Lock (X-L1, X-L2, X-B1–X-B5, X-B11). It tests the predicted

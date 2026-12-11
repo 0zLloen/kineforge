@@ -6,7 +6,6 @@
 mod bench;
 mod capture;
 mod capture_session;
-mod replay;
 
 use kf_store::{DERIVED, MANIFEST, Recovery, SIDECAR};
 use kf_telemetry::json::end_reason;
@@ -249,9 +248,12 @@ fn cmd_validate(path: &Path) -> Res {
 }
 
 fn cmd_replay(path: &Path) -> Res {
-    let replayed = replay::replay(open(path)?)?;
+    let replayed = kf_telemetry::replay::replay(open(path)?)?;
     let mut out = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut out, &replay::report_json(&replayed))?;
+    serde_json::to_writer_pretty(
+        &mut out,
+        &kf_telemetry::replay::report_json(&replayed, "kf-cli"),
+    )?;
     writeln!(out)?;
     Ok(if replayed.report.identical() {
         ExitCode::SUCCESS

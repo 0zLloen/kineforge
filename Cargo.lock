@@ -1339,6 +1339,8 @@ dependencies = [
  "arrow-schema",
  "crc32fast",
  "kf-core",
+ "kf-dirgain",
+ "kf-sim",
  "parquet",
  "serde",
  "serde_json",
@@ -1365,6 +1367,23 @@ dependencies = [
  "serde_json",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "kf-web"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "kf-core",
+ "kf-render",
+ "kf-sim",
+ "kf-telemetry",
+ "libm",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
 ]
 
 [[package]]

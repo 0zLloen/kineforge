@@ -1,0 +1,13 @@
+{
+  "name": "kineforge-web-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node browser.mjs smoke",
+    "benchmark": "node browser.mjs benchmark",
+    "experiments": "node experiments.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

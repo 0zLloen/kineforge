@@ -2,12 +2,12 @@
 //! opens a capture backend. The preview has no capture or file output.
 
 use crate::live::{self, Live};
-use crate::session::{SEED, Settings};
+use crate::session::Settings;
 use crate::timing::{FrameAllocations, FrameSample, Measurement};
 use egui::{Align2, Color32, RichText};
 use kf_core::records::control_reason;
 use kf_core::{FrameTiming, Radians, SceneTarget, SceneView};
-use kf_sim::flick::FlickGen;
+use kf_sim::flick::{DEFAULT_SEED, FlickGen};
 use kf_sim::{FlickConfig, TrialState};
 use serde_json::{Value, json};
 use std::{
@@ -67,7 +67,7 @@ pub fn run(launch: Launch) -> Result<(), Box<dyn std::error::Error>> {
         None => Some("Launch with --x11-device ID to enable local recording.".into()),
     };
     let config = FlickConfig::default();
-    let preview = FlickGen::new(SEED, 0, &config).next(&config);
+    let preview = FlickGen::new(DEFAULT_SEED, 0, &config).next(&config);
     let mut app = Trainer {
         device,
         capture_help,
