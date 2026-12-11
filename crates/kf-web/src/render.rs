@@ -8,7 +8,7 @@ use js_sys::Promise;
 use kf_core::{Radians, SceneTarget, SceneView};
 use kf_render::{Renderer, crosshair_offset_px};
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, future_to_promise};
 use web_sys::HtmlCanvasElement;
 use wgpu::{Backend, CurrentSurfaceTexture, Device, Queue, Surface, SurfaceConfiguration};
 
@@ -77,7 +77,10 @@ impl WebRenderer {
             .map_err(js_error)?;
         let lost = Arc::new(AtomicBool::new(false));
         let mark_lost = lost.clone();
-        device.set_device_lost_callback(move |_, _| mark_lost.store(true, Ordering::Relaxed));
+        device.set_device_lost_callback(move |reason, message| {
+            mark_lost.store(true, Ordering::Relaxed);
+            web_sys::console::warn_1(&format!("GPU device lost ({reason:?}): {message}").into());
+        });
 
         let max_size = device.limits().max_texture_dimension_2d;
         let width = canvas.width().clamp(1, max_size);
@@ -149,8 +152,11 @@ impl WebRenderer {
 
     /// Renders the E11 projection fixture on this renderer's device, checks
     /// every case, and hashes the unpadded RGBA readback.
-    pub async fn run_e11(&self, dpr: f64) -> Result<String, JsValue> {
-        e11(&self.device, &self.queue, dpr, self.backend == "webgl2").await
+    pub fn run_e11(&self, dpr: f64) -> Promise {
+        let device = self.device.clone();
+        let queue = self.queue.clone();
+        let poll = self.backend == "webgl2";
+        future_to_promise(async move { e11(&device, &queue, dpr, poll).await.map(JsValue::from) })
     }
 }
 

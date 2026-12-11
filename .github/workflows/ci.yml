@@ -23,10 +23,16 @@ jobs:
           cache: npm
           cache-dependency-path: web/tests/package-lock.json
       - run: rustup toolchain install
-      - name: Install matching wasm-bindgen into runner scratch space
+      - name: Verify and extract wasm-bindgen in runner scratch space
         run: |
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
-          cargo install wasm-bindgen-cli --version "=$version" --locked --root "$RUNNER_TEMP/kf-bindgen"
+          asset="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/$asset.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$asset.tar.gz" --output "$archive"
+          printf '%s  %s\n' 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f "$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/kf-bindgen/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/kf-bindgen/bin" --strip-components=1 "$asset/wasm-bindgen"
       - run: python3 web/build.py --wasm-bindgen "$RUNNER_TEMP/kf-bindgen/bin/wasm-bindgen"
       - run: cargo build --locked -p kf-cli
       - run: npm ci

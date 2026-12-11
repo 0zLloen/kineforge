@@ -32,7 +32,8 @@ Session logs are stored in the browser's origin-private filesystem. Use the
 trainer's export action to keep a `.kfz` archive outside browser storage. The
 trainer can report missing unexported logs while its separate local index is
 available. Clearing all site data removes that index along with the logs. The
-native CLI can unpack an archive and replay its log.
+native CLI can unpack an archive and replay its log. The browser archive
+bridge currently accepts files up to 64 MiB.
 
 ```sh
 cargo run --locked -p kf-cli -- unpack session.kfz /path/to/local/data

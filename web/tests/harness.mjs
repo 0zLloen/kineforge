@@ -21,7 +21,9 @@ export async function launch(engine, backend, { headed = false } = {}) {
   }
   const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
   if (backend === 'webgpu') {
-    args.push('--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan');
+    // Match Chromium's software Vulkan lane for its WebGPU pixel tests.
+    args.push('--enable-unsafe-webgpu', '--enable-features=Vulkan',
+      '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader', '--disable-vulkan-surface');
   } else {
     args.push('--disable-webgpu');
   }

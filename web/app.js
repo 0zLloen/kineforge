@@ -368,6 +368,7 @@ function visibility(hidden) {
 
 async function graphicsLost(message) {
   if (!renderer) return;
+  console.warn(`Trainer graphics interrupted: ${message}`);
   const lost = renderer;
   renderer = null;
   lost.free();
@@ -439,7 +440,10 @@ window.addEventListener("pagehide", () => visibility(true));
 
 if (testing) {
   window.kineforge = Object.freeze({
-    e11: (dpr) => renderer.run_e11(dpr),
+    e11: (dpr) => {
+      if (!renderer) throw new Error($("render-status").textContent);
+      return renderer.run_e11(dpr);
+    },
     recordingId: () => run?.id ?? latestId,
     readRecording: async () => {
       // A synced OPFS access handle may exclude readers until closed on some engines.

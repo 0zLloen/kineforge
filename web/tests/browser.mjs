@@ -109,6 +109,9 @@ async function createContext(browser) {
   await context.addInitScript(() => { window.showSaveFilePicker = undefined; });
   const page = await context.newPage();
   page.on('pageerror', error => console.error(`Browser error: ${error.message}`));
+  page.on('console', message => {
+    if (['warning', 'error'].includes(message.type())) console.error(`Browser console: ${message.text()}`);
+  });
   return { context, page };
 }
 
@@ -117,14 +120,22 @@ async function smoke(profile, origin, scratch) {
   const browser = await launch(engine, backend);
   try {
     const { context, page } = await createContext(browser);
+    if (backend === 'webgpu') {
+      // Inspect the adapter used by the trainer's actual requestDevice call.
+      await context.addInitScript(() => {
+        const requestDevice = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = function (...args) {
+          const { architecture, isFallbackAdapter } = this.info;
+          window.trainerAdapter = { architecture, isFallbackAdapter };
+          return requestDevice.apply(this, args);
+        };
+      });
+    }
     const timing = await ready(page, origin, backend);
     assert.equal(timing.backend, backend);
     assert.equal(await page.evaluate(() => crossOriginIsolated), true);
     if (backend === 'webgpu') {
-      const adapter = await page.evaluate(async () => {
-        const { info } = await navigator.gpu.requestAdapter();
-        return { architecture: info.architecture, isFallbackAdapter: info.isFallbackAdapter };
-      });
+      const adapter = await page.evaluate(() => window.trainerAdapter);
       assert.deepEqual(adapter, { architecture: 'swiftshader', isFallbackAdapter: true });
     }
     const hashes = {};
