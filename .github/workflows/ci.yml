@@ -30,7 +30,7 @@ jobs:
         run: cargo test --locked -p kf-trainer --features alloc-probe n5_steady_state_allocations -- --nocapture
       - name: Optional ODD direct hardware transport with mocks
         if: matrix.os == 'ubuntu-24.04'
-        run: cargo test --locked -p kf-input --features odd-hid odd::
+        run: 'cargo test --locked -p kf-input --features odd-hid odd::'
       - name: E11 DX12 readback with WARP
         if: matrix.os == 'windows-2025'
         env:
