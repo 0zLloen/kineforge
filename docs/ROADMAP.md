@@ -209,12 +209,11 @@ analysis and recovered the scripted delay at the 10 ms lag resolution.
 `directional_bias`, and `tracking_error` tables as applicable. Readback tests
 verify provenance, missing values, recovery and `.kfz` archive round trips.
 
-The larger arena, fullscreen controls, and shot-endpoint analysis are live
-on GitHub Pages as build `35e875b08a615c34`, published from `codex/m8-pages`
-at `99fbc0e`. Live Chromium (WebGPU and WebGL2) and Firefox (WebGL2) reports
-matched the native CLI for saved and imported scripted sessions. Chromium
-also passed fullscreen entry and exit during recording and the embedded
-mobile fallback. All three profiles passed offline reload. [Live demo](https://0zlloen.github.io/kineforge/) · [Published build](https://github.com/0zLloen/kineforge/tree/99fbc0ebf9fc9292589533dea5e6bbffade308db)
+The larger arena, fullscreen controls, and all eight scenarios with session
+analytics are live on GitHub Pages as build `8572a4d73479fb66`, published from
+`codex/m8-pages` at `2aec8f5`. Chromium (WebGPU and WebGL2) and Firefox
+(WebGL2) matched the native CLI for scripted session replay and analytics.
+All three profiles passed offline reload. [Live demo](https://0zlloen.github.io/kineforge/) · [Published build](https://github.com/0zLloen/kineforge/tree/2aec8f5750ea291b3ff4bb08468def3f31e5c689)
 
 ## M10 — Aim trainer v1
 
@@ -272,15 +271,14 @@ cargo-dist release workflow; .app/.dmg (signed + notarised on macOS runners), MS
 
 **Acceptance:** clean-machine install tests per OS; web deploy passes the smoke suite against production headers; unsigned release artifacts rebuild bit-identically and their SHA-256s are published next to the SBOM.
 
-**Status 2026-12-11. Unsigned packaging prepared locally.** Linux tar and
-Debian packages include a checksum manifest, a Cargo dependency SBOM, and
-available third-party notices. Two independent x86-64 Linux builds produced
-byte-identical archives and SBOMs. Both programs passed help-command smoke
-checks from extracted packages. The desktop packager stages macOS and Windows
-archives and supports platform tools for `.dmg` and `.msi`. Package metadata
-and ZIP reproducibility pass in portable tests. Native installer rehearsals,
-distribution notices, signing, clean-machine checks, and publication remain
-open. [Release packaging](RELEASE_PACKAGING.md)
+**Status 2026-12-12. Unsigned 0.1.0 packaging and Pages deployment.** The
+project uses MIT OR Apache-2.0 for its own source. The local x86-64 Linux
+tarball, Debian package, AppImage, and SBOM matched across two packaging runs.
+Each Linux package validated and replayed a scripted session. The six-runner
+extraction rehearsal passed on both architectures for Linux, macOS, and
+Windows. The stronger rehearsal exercises package installation and scripted
+replay. Signing and a public native release remain open.
+[Release packaging](RELEASE_PACKAGING.md) · [Extraction rehearsal](https://github.com/0zLloen/kineforge/actions/runs/48946061129)
 
 ## F — Future extensions (each only when a concrete need exists)
 

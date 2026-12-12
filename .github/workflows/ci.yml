@@ -114,12 +114,14 @@ jobs:
       - name: ODD direct WebHID exchange with a mock device
         run: node web/tests/odd.mjs
       - name: Chromium E11 readback, OPFS, export/import and W10 quota
-        run: node web/tests/browser.mjs smoke chromium-webgpu chromium-webgl2 quota degradation pointer-practice fullscreen scenarios
+        run: node web/tests/browser.mjs smoke chromium-webgpu chromium-webgl2 quota degradation fullscreen scenarios
+      - name: Install virtual X11 dependencies
+        run: sudo apt-get install -y --no-install-recommends xvfb xauth libegl-mesa0 libgl1-mesa-dri
+      - name: Chromium pointer practice on virtual X11
+        run: xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp' node web/tests/browser.mjs smoke pointer-practice
       - name: Firefox WebGL2 and native replay on virtual X11
         env:
           KF_WEB_FIREFOX_HEADED: '1'
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
-        run: |
-          sudo apt-get install -y --no-install-recommends xvfb xauth libegl-mesa0 libgl1-mesa-dri
-          xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' node web/tests/browser.mjs smoke firefox-webgl2 tracking
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' node web/tests/browser.mjs smoke firefox-webgl2 tracking
