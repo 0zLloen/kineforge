@@ -40,6 +40,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: source-${{ matrix.build }}
+      - name: Verify the native disk image builder with a small fixture
+        if: matrix.platform == 'mac'
+        run: python3 -B ci/test-package-dmg.py
       - run: rustup toolchain install
       - if: matrix.platform == 'linux'
         name: Build Linux archives, Debian package, and AppImage
