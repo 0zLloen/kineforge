@@ -1,7 +1,7 @@
-const cacheName = "kineforge-" + "8572a4d73479fb66";
+const cacheName = "kineforge-" + "6d633502d7ee17a6";
 const shell = new URL("./", self.location.href);
 const indexPath = new URL("./index.html", shell).pathname;
-const assets = new Set(["./assets/8572a4d73479fb66/app.js","./assets/8572a4d73479fb66/licenses.txt","./assets/8572a4d73479fb66/odd.js","./assets/8572a4d73479fb66/offline.js","./assets/8572a4d73479fb66/pkg/kf_web.js","./assets/8572a4d73479fb66/pkg/kf_web_bg.wasm","./assets/8572a4d73479fb66/pointer.js","./assets/8572a4d73479fb66/storage-worker.js","./assets/8572a4d73479fb66/storage.js","./assets/8572a4d73479fb66/styles.css"].map((asset) => new URL(asset, shell).href));
+const assets = new Set(["./assets/6d633502d7ee17a6/app.js","./assets/6d633502d7ee17a6/fonts/barlow-bold.ttf","./assets/6d633502d7ee17a6/fonts/barlow-medium.ttf","./assets/6d633502d7ee17a6/fonts/barlow-semibold.ttf","./assets/6d633502d7ee17a6/fonts/pt-mono.ttf","./assets/6d633502d7ee17a6/licenses.txt","./assets/6d633502d7ee17a6/odd.js","./assets/6d633502d7ee17a6/offline.js","./assets/6d633502d7ee17a6/pkg/kf_web.js","./assets/6d633502d7ee17a6/pkg/kf_web_bg.wasm","./assets/6d633502d7ee17a6/pointer.js","./assets/6d633502d7ee17a6/results.js","./assets/6d633502d7ee17a6/signal-tokens.css","./assets/6d633502d7ee17a6/storage-worker.js","./assets/6d633502d7ee17a6/storage.js","./assets/6d633502d7ee17a6/styles.css"].map((asset) => new URL(asset, shell).href));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {

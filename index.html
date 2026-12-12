@@ -3,127 +3,401 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101619">
-  <title>KineForge · Static Flick</title>
-  <link rel="stylesheet" href="./assets/8572a4d73479fb66/styles.css">
-  <script type="module" src="./assets/8572a4d73479fb66/app.js"></script>
+  <meta name="theme-color" content="#0a1018">
+  <title>KineForge</title>
+  <link rel="stylesheet" href="./assets/6d633502d7ee17a6/signal-tokens.css">
+  <link rel="stylesheet" href="./assets/6d633502d7ee17a6/styles.css">
+  <script type="module" src="./assets/6d633502d7ee17a6/app.js"></script>
 </head>
 <body>
-  <main>
-    <div id="training">
-      <header class="top">
-        <div>
-          <p class="wordmark">KineForge</p>
-          <h1 id="scenario-heading">Static Flick</h1>
-        </div>
-        <dl class="readouts" aria-label="Trial statistics">
-          <div id="flick-hud"><dt>Hits / shots</dt><dd id="shots">0 / 0</dd></div>
-          <div id="tracking-hud" hidden><dt>Time on target</dt><dd id="tracking-time">—</dd></div>
-          <div><dt>Score</dt><dd id="score">—</dd></div>
-          <div><dt>Frame cadence</dt><dd id="cadence">—</dd></div>
-        </dl>
-      </header>
-      <section aria-label="Training arena" class="trainer">
-        <div class="trainer-controls">
-          <div class="actions">
-            <label class="scenario-control">
-              <span>Scenario</span>
-              <select id="scenario" disabled>
-                <option value="flick.static">Static Flick</option>
-                <option value="flick.dynamic">Dynamic Flick</option>
-                <option value="flick.centre_out">Centre-out</option>
-                <option value="flick.switching">Switching</option>
-                <option value="flick.reflex">Reflex</option>
-                <option value="flick.precision">Precision</option>
-                <option value="tracking.smooth">Smooth Tracking</option>
-                <option value="tracking.reactive">Reactive Tracking</option>
-              </select>
-            </label>
-            <button type="button" class="primary" id="start-session" disabled>Run scripted trial</button>
-            <button type="button" id="practice-pointer" disabled>Practice with mouse</button>
-            <button type="button" id="stop-session" disabled>End trial</button>
-            <button type="button" id="retry-render" hidden>Retry graphics</button>
+  <svg class="motion-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="diagram-home-mark" viewBox="0 0 16 16">
+        <circle class="motion-origin" cx="8" cy="8" r="7"/>
+        <path class="motion-line" d="M4 8h8M8 4v8"/>
+      </symbol>
+      <symbol id="motion-static" viewBox="0 0 320 144">
+        <use href="#diagram-home-mark" x="35" y="64" width="16" height="16"/>
+        <path class="motion-guide" d="M51 72h206"/>
+        <path class="motion-line" d="M43 40v10m0-5h226m0-5v10M49 42l-6 3 6 3m214-6 6 3-6 3"/>
+        <circle class="motion-target" cx="269" cy="72" r="12"/>
+        <circle class="motion-dot" cx="269" cy="72" r="2"/>
+      </symbol>
+      <symbol id="motion-dynamic" viewBox="0 0 320 144">
+        <path class="motion-guide" d="M46 111 135 84"/>
+        <use href="#diagram-home-mark" x="29" y="103" width="16" height="16"/>
+        <path class="motion-line" d="m94 109 175-72m-11-3 11 3-5 10"/>
+        <circle class="motion-target" cx="171" cy="77" r="13"/>
+        <circle class="motion-origin" cx="113" cy="101" r="7"/>
+      </symbol>
+      <symbol id="motion-centre_out" viewBox="0 0 320 144">
+        <path class="motion-guide" d="M49 72h222M160 24v96"/>
+        <circle class="motion-origin" cx="160" cy="72" r="43"/>
+        <use href="#diagram-home-mark" x="152" y="64" width="16" height="16"/>
+        <circle class="motion-target" cx="244" cy="42" r="11"/>
+        <path class="motion-line" d="m175 59 51-18m-9-3 9 3-6 7m13 8-54 19m6-7-6 7 9 3"/>
+      </symbol>
+      <symbol id="motion-switching" viewBox="0 0 320 144">
+        <path class="motion-guide" d="M68 97 111 39 212 99 263 49"/>
+        <circle class="motion-target" cx="68" cy="97" r="9"/><circle class="motion-target" cx="111" cy="39" r="12"/>
+        <circle class="motion-target" cx="212" cy="99" r="10"/><circle class="motion-target" cx="263" cy="49" r="9"/>
+        <use href="#diagram-home-mark" x="152" y="64" width="16" height="16"/>
+      </symbol>
+      <symbol id="motion-reflex" viewBox="0 0 320 144">
+        <use href="#diagram-home-mark" x="79" y="64" width="16" height="16"/>
+        <path class="motion-guide" d="M96 72h96"/>
+        <circle class="motion-origin" cx="224" cy="72" r="34"/>
+        <path class="motion-line" d="M224 38a34 34 0 1 1-30 50m30-53v7m37 30h-7m-30 37v-7m-37-30h7"/>
+        <circle class="motion-target" cx="224" cy="72" r="12"/>
+        <circle class="motion-dot" cx="224" cy="72" r="2"/>
+      </symbol>
+      <symbol id="motion-precision" viewBox="0 0 320 144">
+        <path class="motion-guide" d="M56 72h219m-45-39v77"/>
+        <use href="#diagram-home-mark" x="48" y="64" width="16" height="16"/>
+        <circle class="motion-target" cx="230" cy="72" r="6"/>
+        <path class="motion-line" d="M224 89v11m0-5h12m0-6v11M211 95h12m14 0h12"/>
+      </symbol>
+      <symbol id="motion-smooth" viewBox="0 0 320 144">
+        <path class="motion-guide" d="M42 72h236"/>
+        <path class="motion-line" d="M46 75C84 20 116 25 153 72s65 53 119-5m-12 1 12-1-3 11"/>
+        <circle class="motion-target" cx="153" cy="72" r="13"/>
+        <circle class="motion-dot" cx="153" cy="72" r="2"/>
+      </symbol>
+      <symbol id="motion-reactive" viewBox="0 0 320 144">
+        <path class="motion-guide" d="M42 72h236"/>
+        <path class="motion-line" d="m50 104 56-65 57 51 39-48 61 46m-2-10 2 10-10 1"/>
+        <circle class="motion-target" cx="163" cy="90" r="12"/>
+        <circle class="motion-dot" cx="106" cy="39" r="2"/><circle class="motion-dot" cx="202" cy="42" r="2"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div id="trainer-panels">
+    <header class="chrome">
+      <div class="chrome-inner frame">
+        <button type="button" class="brand" data-screen="home">
+          <span class="brand-mark" aria-hidden="true"></span>KineForge
+        </button>
+        <nav class="navigation" aria-label="Main">
+          <button type="button" data-screen="home" class="current" aria-current="page" aria-controls="screen-home">Home</button>
+          <button type="button" data-screen="scenarios" aria-controls="screen-scenarios">Scenarios</button>
+          <button type="button" data-screen="results" aria-controls="screen-results">Results</button>
+          <button type="button" data-screen="settings" aria-controls="screen-settings">Settings</button>
+          <button type="button" data-screen="system" aria-controls="screen-system">System</button>
+        </nav>
+        <span class="chrome-state">Local training</span>
+      </div>
+    </header>
+
+    <main class="frame">
+      <section id="screen-home" aria-labelledby="home-scenario">
+        <section class="home-feature">
+          <div class="play-side">
+            <p class="continuation">Last scenario</p>
+            <h1 id="home-scenario" tabindex="-1">Static Flick</h1>
+            <p id="home-scenario-description">Acquire one stationary target at a time across eight directions.</p>
+            <div class="actions">
+              <button type="button" class="primary play-button" id="practice-pointer" disabled>Play</button>
+              <button type="button" class="subaction" id="choose-scenario" data-screen="scenarios">Change scenario</button>
+            </div>
+            <p class="play-note" id="home-play-guidance" role="status">Mouse practice · sessions stay unrecorded</p>
+            <button type="button" class="subaction" id="home-scripted-link" data-screen="system" data-section="system-scripted" hidden>Open scripted trial</button>
           </div>
-          <div class="actions">
-            <p id="render-status" role="status" data-backend="pending">Checking WebGPU</p>
-            <button type="button" id="toggle-fullscreen" aria-controls="training" disabled>Fullscreen</button>
-          </div>
-        </div>
-        <div id="arena" class="arena">
-          <canvas tabindex="-1" aria-label="Training arena"></canvas>
-          <p id="arena-message" class="arena-message">Connecting to the graphics device…</p>
+          <figure class="home-diagram">
+            <figcaption class="diagram-head"><strong>Target acquisition</strong><span>Preset diagram</span></figcaption>
+            <svg class="motion-diagram" viewBox="0 0 320 144" role="img" aria-label="Target motion for the selected preset">
+              <use id="home-art-use" href="#motion-static"/>
+            </svg>
+            <p class="diagram-foot" id="home-diagram-label">Stationary target · 8 directions · 10 m depth</p>
+          </figure>
+        </section>
+        <div class="home-lower">
+          <section aria-labelledby="home-results-heading">
+            <div class="section-head">
+              <h2 id="home-results-heading">Saved results</h2>
+              <button type="button" class="subaction" data-screen="results">Open results</button>
+            </div>
+            <div class="table-scroll">
+              <table class="saved-table">
+                <thead><tr><th scope="col">Scenario</th><th scope="col">Score</th><th scope="col">Hits</th><th scope="col">Elapsed</th></tr></thead>
+                <tbody id="home-results"><tr><td colspan="4">No saved results in this browser.</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+          <section aria-labelledby="home-system-heading">
+            <div class="section-head">
+              <h2 id="home-system-heading">System</h2>
+              <button type="button" class="subaction" data-screen="system">Open diagnostics</button>
+            </div>
+            <dl class="instrument-grid">
+              <div><dt>Browser cadence</dt><dd id="home-refresh" class="measurement">—</dd></div>
+              <div><dt>Browser frame interval</dt><dd id="home-timing" class="measurement">—</dd></div>
+              <div><dt>Input source</dt><dd id="home-input">Idle</dd></div>
+              <div><dt>Recording</dt><dd id="home-recording">Checking…</dd></div>
+            </dl>
+          </section>
         </div>
       </section>
-    </div>
-    <div id="trainer-panels" class="panels">
-      <section class="panel" aria-labelledby="session-heading">
-        <h2 id="session-heading">Sessions</h2>
-        <p id="record-status" role="status" data-state="idle">Checking browser storage…</p>
-        <p id="missing-recordings" role="status" hidden></p>
-        <label for="saved-sessions">Local recordings</label>
-        <select id="saved-sessions" disabled><option value="">No saved sessions</option></select>
-        <div class="actions">
-          <button type="button" id="analyze-session" disabled>Analyze session</button>
-          <button type="button" id="export-session" disabled>Export session</button>
-          <button type="button" id="persist-storage" disabled>Keep local recordings</button>
+
+      <section id="screen-scenarios" class="screen" aria-labelledby="scenarios-heading" hidden>
+        <header class="screen-heading">
+          <h1 id="scenarios-heading" tabindex="-1">Scenarios</h1>
+          <div class="scenario-control panel">
+            <label for="scenario">Selected scenario</label>
+            <select id="scenario" disabled>
+              <option value="flick.static">Static Flick</option>
+              <option value="flick.dynamic">Dynamic Flick</option>
+              <option value="flick.centre_out">Centre-out</option>
+              <option value="flick.switching">Switching</option>
+              <option value="flick.reflex">Reflex</option>
+              <option value="flick.precision">Precision</option>
+              <option value="tracking.smooth">Smooth Tracking</option>
+              <option value="tracking.reactive">Reactive Tracking</option>
+            </select>
+          </div>
+        </header>
+        <div class="scenario-grid">
+          <button type="button" class="scenario-card selected" data-scenario="flick.static" data-diagram-label="Stationary target · 8 directions · 10 m depth" aria-pressed="true" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-static"/></svg>
+            <strong>Static Flick</strong><span class="scenario-skill" data-scenario-description>Acquire stationary targets.</span>
+            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
+          </button>
+          <button type="button" class="scenario-card" data-scenario="flick.dynamic" data-diagram-label="Constant world-space velocity · 7°/s configured scale · 10 m depth" aria-pressed="false" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-dynamic"/></svg>
+            <strong>Dynamic Flick</strong><span class="scenario-skill" data-scenario-description>Intercept moving targets.</span>
+            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Speed scale <b>7°/s</b></span></span>
+          </button>
+          <button type="button" class="scenario-card" data-scenario="flick.centre_out" data-diagram-label="Home and peripheral targets · 5–14° offset · 10 m depth" aria-pressed="false" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-centre_out"/></svg>
+            <strong>Centre-out</strong><span class="scenario-skill" data-scenario-description>Alternate home and peripheral targets.</span>
+            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
+          </button>
+          <button type="button" class="scenario-card" data-scenario="flick.switching" data-diagram-label="4 concurrent stationary targets · 9–14° offset · 10 m depth" aria-pressed="false" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-switching"/></svg>
+            <strong>Switching</strong><span class="scenario-skill" data-scenario-description>Choose between four simultaneous targets.</span>
+            <span class="scenario-properties"><span>Angular radius <b>0.75–1.1°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
+          </button>
+          <button type="button" class="scenario-card" data-scenario="flick.reflex" data-diagram-label="Stationary target · 450 ms lifetime · 10 m depth" aria-pressed="false" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-reflex"/></svg>
+            <strong>Reflex</strong><span class="scenario-skill" data-scenario-description>React to targets that expire.</span>
+            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Lifetime <b>450 ms</b></span></span>
+          </button>
+          <button type="button" class="scenario-card" data-scenario="flick.precision" data-diagram-label="Stationary target · 0.30–0.45° angular radius · 10 m depth" aria-pressed="false" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-precision"/></svg>
+            <strong>Precision</strong><span class="scenario-skill" data-scenario-description>Land accurate shots on small targets.</span>
+            <span class="scenario-properties"><span>Angular radius <b>0.30–0.45°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
+          </button>
+          <button type="button" class="scenario-card" data-scenario="tracking.smooth" data-diagram-label="Continuous path · 6° configured amplitude · 20 s limit" aria-pressed="false" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-smooth"/></svg>
+            <strong>Smooth Tracking</strong><span class="scenario-skill" data-scenario-description>Follow a continuously moving target.</span>
+            <span class="scenario-properties"><span>Angular radius <b>1.25°</b></span><span>Distance <b>10 m</b></span><span>Motion amplitude <b>6°</b></span></span>
+          </button>
+          <button type="button" class="scenario-card" data-scenario="tracking.reactive" data-diagram-label="Segmented path · 330 ms per segment · 20 s limit" aria-pressed="false" disabled>
+            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-reactive"/></svg>
+            <strong>Reactive Tracking</strong><span class="scenario-skill" data-scenario-description>Correct as the target changes direction.</span>
+            <span class="scenario-properties"><span>Angular radius <b>1.25°</b></span><span>Distance <b>10 m</b></span><span>Motion scale <b>6°</b></span></span>
+          </button>
         </div>
-        <label for="import-session">Inspect a session file</label>
-        <input type="file" id="import-session" accept=".kfz,.kflog" disabled>
-        <p id="import-result" role="status"></p>
+      </section>
+
+      <section id="screen-results" class="screen" aria-labelledby="results-heading" hidden>
+        <button type="button" class="subaction back" data-screen="home">Back to Home</button>
+        <header class="results-top">
+          <div>
+            <h1 id="results-heading" tabindex="-1">Results</h1>
+            <p id="result-summary">Select a saved recording or import a session to view results.</p>
+            <div class="score-reading"><strong id="result-score">—</strong><span>Score · points</span></div>
+          </div>
+          <dl id="result-stats" class="result-stats"></dl>
+        </header>
         <section id="flick-analysis" class="session-analysis" aria-labelledby="flick-analysis-heading" hidden>
-          <h3 id="flick-analysis-heading">Static-flick analysis</h3>
-          <dl id="flick-metrics" class="capabilities"></dl>
-          <p>Fitts throughput uses measured first shots across this session’s target sizes and distances.</p>
-          <p id="trajectory-clock" hidden>Trajectory timing uses the simulation clock.</p>
-          <details id="directional-bias">
-            <summary>Directional bias</summary>
-            <p>Mean endpoint error and 95% confidence interval. Positive means beyond the target along the flick and counterclockwise across it.</p>
-            <table aria-label="Directional bias by flick direction">
-              <thead><tr><th scope="col">Direction</th><th scope="col">Shots</th><th scope="col">Along</th><th scope="col">Across</th></tr></thead>
-              <tbody></tbody>
-            </table>
-          </details>
+          <div class="section-head"><h2 id="flick-analysis-heading">Static-flick analysis</h2><p id="trajectory-clock" hidden>Trajectory timing uses the simulation clock.</p></div>
+          <div class="analysis-deck">
+            <section aria-labelledby="bias-heading"><h3 id="bias-heading">Directional bias</h3><div id="bias-chart"></div></section>
+            <section aria-labelledby="endpoint-heading"><h3 id="endpoint-heading">Endpoint error</h3><div id="endpoint-chart"></div></section>
+            <section aria-labelledby="fitts-heading"><h3 id="fitts-heading">Fitts throughput</h3><div id="fitts-chart"></div>
+              <p>Throughput uses measured first shots across this session’s target sizes and distances.</p></section>
+          </div>
+          <section class="results-detail" aria-labelledby="flick-metrics-heading">
+            <h3 id="flick-metrics-heading">Flick measurements</h3>
+            <dl id="flick-metrics" class="capabilities"></dl>
+          </section>
+          <section class="results-detail" id="directional-bias" aria-labelledby="directional-table-heading">
+            <h3 id="directional-table-heading">Bias by direction</h3>
+            <p>Positive means beyond the target along the flick and counterclockwise across it.</p>
+            <div class="table-scroll" tabindex="0" aria-label="Directional bias table">
+              <table aria-label="Directional bias by flick direction">
+                <thead><tr><th scope="col">Direction</th><th scope="col">Shots</th><th scope="col">Along</th><th scope="col">Across</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="results-detail" aria-labelledby="endpoint-table-heading">
+            <h3 id="endpoint-table-heading">Shot data</h3>
+            <p id="endpoint-range"></p>
+            <div class="table-scroll" tabindex="0" aria-label="Shot data table">
+              <table><thead><tr><th scope="col">Shot</th><th scope="col">Direction</th><th scope="col">Along (mrad)</th><th scope="col">Across (mrad)</th><th scope="col">Yaw (mrad)</th><th scope="col">Pitch (mrad)</th><th scope="col">Movement (ms)</th><th scope="col">Result</th></tr></thead><tbody id="endpoint-data"></tbody></table>
+            </div>
+          </section>
         </section>
         <section id="tracking-analysis" class="session-analysis" aria-labelledby="tracking-analysis-heading" hidden>
-          <h3 id="tracking-analysis-heading">Tracking analysis</h3>
-          <dl id="tracking-metrics" class="capabilities"></dl>
-          <p>Positive lag means the aim follows the target on the simulation clock.</p>
+          <div class="section-head"><h2 id="tracking-analysis-heading">Tracking analysis</h2></div>
+          <div class="analysis-deck tracking-deck">
+            <section aria-labelledby="lag-heading"><h3 id="lag-heading">Tracking lag</h3><div id="lag-chart"></div><p>Positive lag means the aim follows the target on the simulation clock.</p></section>
+            <section aria-labelledby="tracking-metrics-heading"><h3 id="tracking-metrics-heading">Tracking measurements</h3><dl id="tracking-metrics" class="capabilities"></dl></section>
+          </div>
+        </section>
+        <section class="panel diagnostics-panel session-tools" aria-labelledby="session-heading">
+          <div class="section-head"><h2 id="session-heading">Session files</h2><button type="button" id="export-session" disabled>Export session</button></div>
+          <p id="result-provenance"></p>
+          <p id="result-session-id" class="measurement"></p>
+          <div class="session-actions">
+            <label for="saved-sessions">Local recordings
+              <select id="saved-sessions" disabled><option value="">No saved sessions</option></select>
+            </label>
+            <button type="button" id="analyze-session" disabled>Analyze session</button>
+            <label for="import-session">Inspect a session file
+              <input type="file" id="import-session" accept=".kfz,.kflog" disabled>
+            </label>
+          </div>
+          <p id="import-result" role="status"></p>
         </section>
       </section>
-      <section class="panel" aria-labelledby="tools-heading">
-        <h2 id="tools-heading">Browser capabilities</h2>
-        <dl class="capabilities">
-          <dt>Graphics</dt><dd id="gpu-capability">Checking…</dd>
-          <dt>Cross-origin isolation</dt><dd id="clock-capability">Checking…</dd>
-          <dt>Pointer Lock</dt><dd id="pointer-capability">Checking…</dd>
-          <dt>Offline</dt><dd id="offline-capability">Checking…</dd>
-        </dl>
-        <details>
-          <summary>Sensitivity calculator</summary>
+
+      <section id="screen-settings" class="screen" aria-labelledby="settings-heading" hidden>
+        <header class="screen-heading"><h1 id="settings-heading" tabindex="-1">Settings</h1></header>
+        <div class="settings-tabs" role="tablist" aria-label="Settings">
+          <button type="button" id="tab-mouse" role="tab" data-settings="mouse" aria-controls="settings-mouse" aria-selected="true">Mouse</button>
+          <button type="button" id="tab-video" role="tab" data-settings="video" aria-controls="settings-video" aria-selected="false">Video</button>
+          <button type="button" id="tab-crosshair" role="tab" data-settings="crosshair" aria-controls="settings-crosshair" aria-selected="false">Crosshair</button>
+        </div>
+        <section class="panel diagnostics-panel" id="settings-mouse" role="tabpanel" aria-labelledby="tab-mouse" tabindex="0">
+          <h2>Sensitivity calculator</h2>
+          <p>Calculate theoretical mouse travel. Browser trials use the fixed 1.00× simulation sensitivity.</p>
           <form id="sensitivity">
             <label>° per count<input name="degrees" type="number" min="0" step="any" value="0.04" required></label>
             <label>Sensitivity<input name="sensitivity" type="number" min="0" step="any" value="1" required></label>
             <label>CPI<input name="cpi" type="number" min="0" step="any" value="800" required></label>
             <output id="distance" aria-live="polite"></output>
           </form>
-        </details>
-        <details>
-          <summary>ODD mouse profile</summary>
-          <p>Read or temporarily apply an existing profile on compatible wired Open Directional DPI firmware.</p>
+        </section>
+        <section class="panel diagnostics-panel" id="settings-video" role="tabpanel" aria-labelledby="tab-video" tabindex="0" hidden>
+          <h2>Video</h2>
+          <dl class="capabilities">
+            <dt>Vertical FOV</dt><dd>55° · fixed</dd>
+            <dt>Presentation</dt><dd>Browser-managed</dd>
+          </dl>
+          <div class="actions"><button type="button" id="video-fullscreen" disabled>Open arena fullscreen</button></div>
+        </section>
+        <section class="panel diagnostics-panel" id="settings-crosshair" role="tabpanel" aria-labelledby="tab-crosshair" tabindex="0" hidden>
+          <h2>Crosshair</h2>
+          <div id="crosshair-preview" class="crosshair-preview" role="img" aria-label="Preview of the centered four-arm crosshair"><span aria-hidden="true"></span></div>
           <div class="actions">
-            <button type="button" id="odd-connect" disabled>Connect device</button>
-            <button type="button" id="odd-disconnect" disabled>Disconnect</button>
-            <button type="button" id="odd-read" disabled>Download active profile</button>
+            <label for="crosshair-style">Crosshair colour</label>
+            <select id="crosshair-style"><option value="white">White</option><option value="ice">Ice blue</option></select>
           </div>
-          <label for="odd-file">28-byte ODD profile</label>
-          <input type="file" id="odd-file" accept=".bin" disabled>
-          <button type="button" id="odd-apply" disabled>Apply volatile profile</button>
-          <p role="status" id="odd-status"></p>
-        </details>
-        <p><a href="./assets/8572a4d73479fb66/licenses.txt">Licences and notices</a></p>
+          <p>Colour does not change aim position or size.</p>
+        </section>
       </section>
+
+      <section id="screen-system" class="screen" aria-labelledby="tools-heading" hidden>
+        <header class="screen-heading"><h1 id="tools-heading" tabindex="-1">System</h1></header>
+        <div class="system-grid">
+          <section class="panel diagnostics-panel" id="system-graphics" tabindex="-1" aria-labelledby="graphics-heading">
+            <h2 id="graphics-heading">Graphics</h2>
+            <p id="render-status" role="status" data-backend="pending">Checking WebGPU</p>
+            <dl class="capabilities"><dt>Adapter and backend</dt><dd id="gpu-capability">Checking…</dd></dl>
+            <div class="actions"><button type="button" id="retry-render" hidden>Retry graphics</button></div>
+          </section>
+          <section class="panel diagnostics-panel" id="system-timing" tabindex="-1" aria-labelledby="timing-heading">
+            <h2 id="timing-heading">Timing</h2>
+            <dl class="capabilities">
+              <dt>Browser cadence</dt><dd id="cadence">—</dd>
+              <dt>Browser frame interval</dt><dd id="system-frame-ms">—</dd>
+              <dt>Browser CPU work</dt><dd id="system-cpu-ms">—</dd>
+              <dt>Physical display refresh</dt><dd>Unavailable in the browser</dd>
+              <dt>Cross-origin isolation</dt><dd id="clock-capability">Checking…</dd>
+            </dl>
+          </section>
+          <section class="panel diagnostics-panel" id="system-input" tabindex="-1" aria-labelledby="input-heading">
+            <h2 id="input-heading">Input</h2>
+            <dl class="capabilities"><dt>Pointer Lock</dt><dd id="pointer-capability">Checking…</dd></dl>
+          </section>
+          <section class="panel diagnostics-panel" id="system-recording" tabindex="-1" aria-labelledby="recording-heading">
+            <h2 id="recording-heading">Recording</h2>
+            <p id="record-status" role="status" data-state="idle">Checking browser storage…</p>
+            <button type="button" class="subaction" data-screen="results">Open session files</button>
+          </section>
+          <section class="panel diagnostics-panel" id="system-storage" tabindex="-1" aria-labelledby="storage-heading">
+            <h2 id="storage-heading">Storage</h2>
+            <dl class="capabilities"><dt>Local storage</dt><dd id="storage-capability">Checking…</dd><dt>Offline cache</dt><dd id="offline-capability">Checking…</dd></dl>
+            <p id="missing-recordings" role="status" hidden></p>
+            <div class="actions"><button type="button" id="persist-storage" disabled>Keep local recordings</button></div>
+          </section>
+          <section class="panel diagnostics-panel" id="system-scripted" tabindex="-1" aria-labelledby="scripted-heading">
+            <h2 id="scripted-heading">Scripted trial</h2>
+            <p>Run a reproducible trial with generated input. The browser saves a recording when local storage is available.</p>
+            <div class="actions"><button type="button" id="start-session" disabled>Run scripted trial</button><button type="button" class="subaction" data-screen="scenarios">Change scenario</button></div>
+          </section>
+          <section class="panel diagnostics-panel odd-panel" id="system-odd" tabindex="-1" aria-labelledby="odd-heading">
+            <h2 id="odd-heading">ODD mouse profile</h2>
+            <p>Read or temporarily apply an existing profile on compatible wired Open Directional DPI firmware.</p>
+            <div class="actions">
+              <button type="button" id="odd-connect" disabled>Connect device</button>
+              <button type="button" id="odd-disconnect" disabled>Disconnect</button>
+              <button type="button" id="odd-read" disabled>Download active profile</button>
+            </div>
+            <div class="actions">
+              <label for="odd-file">28-byte ODD profile<input type="file" id="odd-file" accept=".bin" disabled></label>
+              <button type="button" id="odd-apply" disabled>Apply volatile profile</button>
+            </div>
+            <p role="status" id="odd-status"></p>
+          </section>
+        </div>
+        <p class="system-notices"><a href="./assets/6d633502d7ee17a6/licenses.txt">Licences and notices</a></p>
+      </section>
+      <noscript>Enable JavaScript to run the trainer and inspect local sessions.</noscript>
+    </main>
+
+    <footer class="status-bar" aria-label="System status">
+      <div class="frame">
+        <button type="button" data-screen="system" data-section="system-recording"><strong>Recording</strong><span id="status-recording">Idle</span></button>
+        <button type="button" data-screen="system" data-section="system-input"><strong>Input</strong><span id="status-input">Idle</span></button>
+        <button type="button" data-screen="system" data-section="system-graphics"><strong>Graphics</strong><span id="status-graphics">Checking…</span></button>
+        <button type="button" data-screen="system" data-section="system-storage"><strong>Storage</strong><span id="status-storage">Checking…</span></button>
+      </div>
+    </footer>
+  </div>
+
+  <section id="training" aria-labelledby="scenario-heading" hidden>
+    <header class="game-top">
+      <div class="game-scenario"><span class="brand-mark" aria-hidden="true"></span><div><h1 id="scenario-heading" tabindex="-1">Static Flick</h1><p id="game-mode">Preview</p></div></div>
+      <dl class="game-clock"><div><dt>Elapsed</dt><dd id="game-elapsed">00:00.0</dd></div></dl>
+      <div class="game-right">
+        <dl class="game-stats" aria-label="Trial statistics">
+          <div id="flick-hud"><dt>Hits / shots</dt><dd id="shots">0 / 0</dd></div>
+          <div class="game-accuracy"><dt>Accuracy</dt><dd id="game-accuracy">—</dd></div>
+          <div id="tracking-hud" hidden><dt>Time on target</dt><dd id="tracking-time">—</dd></div>
+          <div><dt>Score</dt><dd id="score">—</dd></div>
+        </dl>
+        <div class="game-actions">
+          <button type="button" id="toggle-fullscreen" aria-controls="training" disabled>Fullscreen</button>
+          <button type="button" id="stop-session" disabled>End trial</button>
+          <button type="button" id="game-back" data-screen="settings">Back to Settings</button>
+        </div>
+      </div>
+    </header>
+    <div id="arena" class="arena">
+      <canvas tabindex="-1" aria-label="Training arena"></canvas>
+      <span id="hit-feedback" aria-hidden="true"></span>
+      <p id="arena-message" class="arena-message">Connecting to the graphics device…</p>
     </div>
-    <noscript>Enable JavaScript to run the trainer and inspect local sessions.</noscript>
-  </main>
+    <footer class="game-telemetry" aria-label="Frame and recording telemetry">
+      <span>Frame interval <strong id="game-frame-ms">—</strong></span>
+      <span>CPU <strong id="game-cpu-ms">—</strong></span>
+      <span>Input <strong id="game-input">Idle</strong></span>
+      <span>Recording <strong id="game-recording">Off</strong></span>
+    </footer>
+  </section>
 </body>
 </html>
