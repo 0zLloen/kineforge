@@ -35,6 +35,14 @@ mouse** requires explicit Pointer Lock and keeps practice off the recording
 path. The app reports an adjusted lock and offers an explicit fallback when
 unadjusted movement is refused.
 
+Use the scenario selector for the eight flick and tracking tasks. For smooth
+and reactive tracking, follow the target continuously. Analytics report RMS
+aim error, time on target, and simulated lag when the path provides enough
+movement. [Scenario descriptions](../docs/TRAINER.md)
+
+**Fullscreen** expands the arena with its HUD and trial controls. When the
+browser limits fullscreen, **Expand arena** fills the available page.
+
 Session logs are stored in the browser's origin-private filesystem. Use the
 trainer's export action to keep a `.kfz` archive outside browser storage. The
 trainer can report missing unexported logs while its separate local index is
@@ -42,7 +50,17 @@ available. Clearing all site data removes that index along with the logs. The
 native CLI can unpack an archive and replay its log. The browser archive
 bridge currently accepts files up to 64 MiB.
 
+Use **Analyze session** on a saved static-flick session or import a `.kfz`
+or `.kflog` file to see accuracy, mean shot endpoint errors, and trajectory
+coverage. Verified trajectories include simulation-time onset, movement
+time, peak overshoot, and corrective bursts. Fitts throughput uses first shots
+with verified positive movement times across the session's target sizes and
+distances. Open **Directional bias** to see first-shot sample counts, signed
+along- and across-axis means, and 95% confidence intervals by direction. The
+CLI also includes per-shot metrics, target geometry, and input provenance.
+
 ```sh
 cargo run --locked -p kf-cli -- unpack session.kfz /path/to/local/data
 cargo run --locked -p kf-cli -- replay /path/to/local/data/sessions/<session-id>/raw.kflog
+cargo run --locked -p kf-cli -- analyze /path/to/local/data/sessions/<session-id>/raw.kflog
 ```

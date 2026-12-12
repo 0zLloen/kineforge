@@ -494,3 +494,26 @@ For W9 fault-injection smoke, destroying the WebGPU device or losing the
 WebGL2 context during recording preserved the OPFS log in 29 ms and 128 ms,
 respectively, from the injected fault to readback. The graphics retry restored
 the trainer in both cases. W8 page-close durability has a separate procedure.
+
+## 9. M10 maximum-concurrency foreground run on H1 (2026-12-12)
+
+The release trainer ran the switching preset with 64 concurrent targets,
+8,192 scheduled targets, and zero delay before replacements. Scripted 1 kHz
+input went through the normal simulation and recorder. The 1080 × 680 Vulkan
+surface used FIFO with requested maximum frame latency 1 and standard render
+scheduling. After 180 warm-up frames, the trainer sustained 165.00 fps for
+300.00 s at 164.999 Hz. All 49,500 measured frames were focused. The log shows
+64 live targets on 49,439 frames and 63 on 61 frames where a replacement
+spawned on the next simulation tick. Fifteen whole-GPU utilisation samples
+after warm-up ranged from 29% to 52%.
+
+| Metric | Measured | H1 budget |
+|---|---:|---:|
+| CPU p99 (N1) | 0.275 ms | ≤ 1.515 ms |
+| Host frame-start interval p99 (N2) | 6.071 ms | ≤ 6.667 ms |
+| Host intervals over 9.091 ms (N2) | 0 / 49,500 (0%) | ≤ 0.1% |
+| HUD p99 | 0.162 ms | — |
+
+N1 and both N2 limits passed. The KFLOG agreed with the host measurements,
+validated with zero errors and warnings, and replayed all 49,681 logged frames
+bit-identically. The replay frame count includes warm-up and shutdown.

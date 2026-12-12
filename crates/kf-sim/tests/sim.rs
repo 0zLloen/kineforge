@@ -243,7 +243,7 @@ fn extreme_timestamps_do_not_overflow() {
 #[test]
 fn trial_generators_match_the_reference() {
     let cfg = ahead(1);
-    let Scenario::StaticFlick(flick) = cfg.scenario;
+    let flick = cfg.scenario.flick_config();
     let mut sim = Sim::new(SimConfig {
         scenario: Scenario::StaticFlick(FlickConfig {
             offset_max_rad: 0.3,
@@ -253,7 +253,7 @@ fn trial_generators_match_the_reference() {
         ..cfg.clone()
     })
     .unwrap();
-    let Scenario::StaticFlick(flick) = sim.config().scenario.clone();
+    let flick = sim.config().scenario.flick_config();
     let mut out = Vec::new();
     let starts = vec![control(0, act::START_TRIAL); 2000];
     sim.run_frame(frame(0, MS), &starts, [], &[], &mut out)

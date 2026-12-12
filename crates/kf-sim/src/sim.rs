@@ -27,6 +27,7 @@ use crate::geom::{self, V3};
 use crate::hash::Fnv;
 use crate::rng::Xoshiro256pp;
 use crate::score::{Attempt, Outcome};
+use crate::training::{Family, Pursuit, TrainingConfig, apply_motion};
 use kf_core::input::{button, button_state, event_flags};
 use kf_core::records::{
     control_action as act, control_phase, frame_flags, target_event, target_shape,
@@ -80,9 +81,53 @@ impl SimConfig {
 }
 
 /// The task the simulation runs.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scenario {
     StaticFlick(FlickConfig),
+    Training(Family, TrainingConfig),
+}
+
+impl Scenario {
+    pub fn from_id(id: &str) -> Option<Self> {
+        if id == crate::flick::SCENARIO_ID {
+            Some(Self::StaticFlick(FlickConfig::default()))
+        } else {
+            Family::from_id(id).map(Family::preset)
+        }
+    }
+
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::StaticFlick(_) => crate::flick::SCENARIO_ID,
+            Self::Training(family, _) => family.id(),
+        }
+    }
+
+    pub fn flick_config(&self) -> FlickConfig {
+        match self {
+            Self::StaticFlick(config) => *config,
+            Self::Training(_, config) => config.targets,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::StaticFlick(_) => "Static Flick",
+            Self::Training(family, _) => family.label(),
+        }
+    }
+
+    pub fn tracks(&self) -> bool {
+        matches!(self, Self::Training(family, _) if family.tracks())
+    }
+
+    pub fn scoring_model(&self) -> &'static str {
+        if self.tracks() {
+            "kf.tracking.v1"
+        } else {
+            "kf.flick.v1"
+        }
+    }
 }
 
 /// A configuration the simulation cannot run.
@@ -127,6 +172,52 @@ pub enum SimRecord {
     Camera(SimCamera),
     Target(SimTarget),
     Shot(SimShot),
+}
+
+/// A control that makes a continuous trajectory across its boundary ambiguous.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceBoundary {
+    Pause,
+    SourceSwitch,
+}
+
+/// Observations in the order the replay applies them. `tau_ns` is simulation
+/// time, and `aim` is the camera's [yaw, pitch] in radians at the observation.
+/// A trace is provisional until the replay's record comparison succeeds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TraceEvent {
+    /// The logged frame flags and whether input may be missing in this frame.
+    FrameStart {
+        flags: u16,
+        input_gap: bool,
+    },
+    /// A target spawn, resolution or despawn.
+    Target {
+        target: SimTarget,
+        tau_ns: i128,
+        aim: [f64; 2],
+    },
+    /// A relative motion, after application to the camera.
+    Motion {
+        tau_ns: i128,
+        aim: [f64; 2],
+        source: SourceId,
+        seq: u32,
+    },
+    Shot {
+        shot: SimShot,
+        tau_ns: i128,
+        aim: [f64; 2],
+    },
+    /// Camera and sole tracking target at the end of one simulation tick.
+    TrackingSample {
+        tick: u64,
+        target: u32,
+        aim: V3,
+        center_m: V3,
+        on_target: bool,
+    },
+    Boundary(TraceBoundary),
 }
 
 /// A frame the simulation refuses (live: a caller bug; replay: the log is
@@ -179,6 +270,7 @@ pub struct Target {
     pub spawn_tick: u64,
     /// Lifetime end (the target times out in this tick's work).
     pub despawn_tick: Option<u64>,
+    pub(crate) pursuit: Option<Pursuit>,
 }
 
 impl Target {
@@ -194,7 +286,12 @@ impl Target {
             }
         }
         let dt_s = (t - spawn) as f64 / 1e9;
-        geom::add(self.pos_m, geom::scale(self.vel_m_s, dt_s))
+        let linear = geom::add(self.pos_m, geom::scale(self.vel_m_s, dt_s));
+        if let Some(pursuit) = &self.pursuit {
+            geom::add(linear, pursuit.position(t - spawn))
+        } else {
+            linear
+        }
     }
 }
 
@@ -204,6 +301,7 @@ pub struct Sim {
     period: i128,
     lifetime_ticks: Option<u64>,
     time_limit_ticks: Option<u64>,
+    spacing_ticks: u64,
     camera: Camera,
     driving: SourceId,
     next_tick: u64,
@@ -241,13 +339,23 @@ impl Sim {
         }
         let camera =
             Camera::new(cfg.sensitivity, cfg.value_scale, cfg.gain).map_err(ConfigError::Camera)?;
-        let Scenario::StaticFlick(flick) = cfg.scenario;
-        flick.validate().map_err(ConfigError::Scenario)?;
+        let flick = cfg.scenario.flick_config();
+        let spacing_ticks = match cfg.scenario {
+            Scenario::StaticFlick(_) => {
+                flick.validate().map_err(ConfigError::Scenario)?;
+                0
+            }
+            Scenario::Training(family, config) => {
+                config.validate(family).map_err(ConfigError::Scenario)?;
+                ms_to_ticks(config.spacing_ms, cfg.sim_hz).unwrap_or(0)
+            }
+        };
         let cap = flick.concurrent as usize;
         Ok(Sim {
             period: i128::from(1_000_000_000 / cfg.sim_hz),
             lifetime_ticks: ms_to_ticks(flick.lifetime_ms, cfg.sim_hz),
             time_limit_ticks: ms_to_ticks(flick.time_limit_ms, cfg.sim_hz),
+            spacing_ticks,
             driving: cfg.driving_source,
             camera,
             next_tick: 0,
@@ -303,6 +411,20 @@ impl Sim {
         &self.targets
     }
 
+    /// Target centre at the current simulation clock, for rendering and input scripts.
+    pub fn target_position(&self, target: &Target) -> V3 {
+        self.target_position_after(target, Nanos(0))
+    }
+
+    /// Evaluates a target at a signed offset from the current simulation clock.
+    pub fn target_position_after(&self, target: &Target, offset: Nanos) -> V3 {
+        if target.pursuit.is_none() && target.vel_m_s == [0.0; 3] {
+            return target.pos_m;
+        }
+        let now = i128::from(self.next_tick) * self.period + i128::from(self.acc_ns);
+        target.pos_at(now + i128::from(offset.0), self.period)
+    }
+
     /// Finished attempts, in order.
     pub fn attempts(&self) -> &[Attempt] {
         &self.attempts
@@ -333,6 +455,36 @@ impl Sim {
         events: I,
         after: &[Control],
         out: &mut Vec<SimRecord>,
+    ) -> Result<(), FrameError>
+    where
+        I: IntoIterator<Item = InputEvent>,
+    {
+        self.run_frame_impl::<I, false>(f, before, events, after, out, &mut |_| {})
+    }
+
+    pub(crate) fn run_frame_traced<I>(
+        &mut self,
+        f: FrameIn,
+        before: &[Control],
+        events: I,
+        after: &[Control],
+        out: &mut Vec<SimRecord>,
+        observe: &mut impl FnMut(TraceEvent),
+    ) -> Result<(), FrameError>
+    where
+        I: IntoIterator<Item = InputEvent>,
+    {
+        self.run_frame_impl::<I, true>(f, before, events, after, out, observe)
+    }
+
+    fn run_frame_impl<I, const TRACE: bool>(
+        &mut self,
+        f: FrameIn,
+        before: &[Control],
+        events: I,
+        after: &[Control],
+        out: &mut Vec<SimRecord>,
+        observe: &mut impl FnMut(TraceEvent),
     ) -> Result<(), FrameError>
     where
         I: IntoIterator<Item = InputEvent>,
@@ -379,7 +531,7 @@ impl Sim {
         self.last_frame = Some(f.frame);
         let first = self.next_tick;
         for c in before {
-            self.control(c, f.frame, control_phase::BEFORE_DRAIN, out);
+            self.control_observed::<TRACE>(c, f.frame, control_phase::BEFORE_DRAIN, out, observe);
         }
         let drain_source = self.driving;
 
@@ -434,24 +586,37 @@ impl Sim {
                 tau = tau_max;
             }
             while self.next_tick < end_tick && (i128::from(self.next_tick) + 1) * p <= tau {
-                self.step_tick(out);
+                self.step_tick_observed::<TRACE>(out, observe);
             }
             match ev {
                 InputEvent::Motion(m) if m.flags & event_flags::ABSOLUTE == 0 => {
                     self.camera.apply_motion(m.dx, m.dy, m.t_ns, m.src_ts_ns);
+                    if TRACE {
+                        observe(TraceEvent::Motion {
+                            tau_ns: tau,
+                            aim: self.trace_aim(),
+                            source: m.source,
+                            seq: m.seq,
+                        });
+                    }
                 }
                 InputEvent::Button(b)
                     if b.button == button::LEFT
                         && b.state & button_state::DOWN != 0
+                        && !self.cfg.scenario.tracks()
                         && matches!(self.state, TrialState::Running { .. }) =>
                 {
+                    let start = if TRACE { out.len() } else { 0 };
                     self.shoot(tau, b.t_ns, b.seq, out);
+                    if TRACE {
+                        self.observe_records(&out[start..], tau, observe);
+                    }
                 }
                 _ => {}
             }
         }
         while self.next_tick < end_tick {
-            self.step_tick(out);
+            self.step_tick_observed::<TRACE>(out, observe);
         }
         if let Some(anchor) = running_clock {
             let rest = acc_before + i128::from(cutoff.saturating_sub(anchor).max(0))
@@ -461,7 +626,7 @@ impl Sim {
         }
 
         for c in after {
-            self.control(c, f.frame, control_phase::AFTER_DRAIN, out);
+            self.control_observed::<TRACE>(c, f.frame, control_phase::AFTER_DRAIN, out, observe);
         }
 
         let mut flags = 0;
@@ -487,6 +652,80 @@ impl Sim {
             }));
         }
         Ok(())
+    }
+
+    fn trace_aim(&self) -> [f64; 2] {
+        [self.camera.yaw_rad(), self.camera.pitch_rad()]
+    }
+
+    fn observe_records(
+        &self,
+        records: &[SimRecord],
+        tau_ns: i128,
+        observe: &mut impl FnMut(TraceEvent),
+    ) {
+        for record in records {
+            match record {
+                SimRecord::Target(target) => observe(TraceEvent::Target {
+                    target: *target,
+                    tau_ns,
+                    aim: self.trace_aim(),
+                }),
+                SimRecord::Shot(shot) => observe(TraceEvent::Shot {
+                    shot: *shot,
+                    tau_ns,
+                    aim: self.trace_aim(),
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    fn step_tick_observed<const TRACE: bool>(
+        &mut self,
+        out: &mut Vec<SimRecord>,
+        observe: &mut impl FnMut(TraceEvent),
+    ) {
+        let start = if TRACE { out.len() } else { 0 };
+        let sample = self.step_tick(out);
+        if TRACE {
+            self.observe_records(
+                &out[start..],
+                i128::from(self.next_tick) * self.period,
+                observe,
+            );
+            if let Some(event) = sample {
+                observe(event);
+            }
+        }
+    }
+
+    fn control_observed<const TRACE: bool>(
+        &mut self,
+        c: &Control,
+        frame: u64,
+        phase: u8,
+        out: &mut Vec<SimRecord>,
+        observe: &mut impl FnMut(TraceEvent),
+    ) {
+        // This is the same instant used by the control's target records.
+        let (start, instant) = if TRACE {
+            match c.action {
+                act::PAUSE if !self.paused => observe(TraceEvent::Boundary(TraceBoundary::Pause)),
+                act::SWITCH_SOURCE => observe(TraceEvent::Boundary(TraceBoundary::SourceSwitch)),
+                _ => {}
+            }
+            (
+                out.len(),
+                i128::from(self.next_tick) * self.period + i128::from(self.acc_ns),
+            )
+        } else {
+            (0, 0)
+        };
+        self.control(c, frame, phase, out);
+        if TRACE {
+            self.observe_records(&out[start..], instant, observe);
+        }
     }
 
     /// Applies one (validated) control and records it with the tick at
@@ -570,7 +809,13 @@ impl Sim {
         self.scheduled = first;
         self.resolved = 0;
         let ordinal = (self.attempts.len()) as u32;
-        self.attempt = Some(Attempt::new(ordinal, trial, start_tick));
+        let mut attempt = Attempt::new(ordinal, trial, start_tick);
+        if let Scenario::Training(family, config) = self.cfg.scenario {
+            attempt.tracking = family.tracks();
+            attempt.score_scale = config.score_scale;
+            attempt.weight_accuracy = config.weight_accuracy;
+        }
+        self.attempt = Some(attempt);
     }
 
     /// Ends the running attempt (if any) at simulation time `tau`: despawns
@@ -616,7 +861,9 @@ impl Sim {
     fn resolved_one(&mut self, tick: u64, tau: i128, out: &mut Vec<SimRecord>) {
         self.resolved += 1;
         if self.scheduled < self.flick.targets {
-            self.schedule.push(tick);
+            let slot = tick.saturating_add(self.spacing_ticks);
+            let i = self.schedule.partition_point(|&due| due <= slot);
+            self.schedule.insert(i, slot);
             self.scheduled += 1;
         }
         if self.resolved == self.flick.targets {
@@ -626,7 +873,7 @@ impl Sim {
 
     /// One tick k: camera record, then (running trial) time limit,
     /// timeouts, spawns; then the hash chain.
-    fn step_tick(&mut self, out: &mut Vec<SimRecord>) {
+    fn step_tick(&mut self, out: &mut Vec<SimRecord>) -> Option<TraceEvent> {
         let k = self.next_tick;
         let cam = (self.camera.yaw_units(), self.camera.pitch_units());
         if cam != self.last_camera {
@@ -665,10 +912,29 @@ impl Sim {
                 }
             }
         }
+        let mut sample = None;
+        if self.cfg.scenario.tracks()
+            && let (Some(attempt), [target]) = (&mut self.attempt, &self.targets[..])
+        {
+            let instant = (i128::from(k) + 1) * self.period;
+            let center_m = target.pos_at(instant, self.period);
+            let aim = self.camera.forward();
+            let on_target = geom::ray_sphere([0.0; 3], aim, center_m, target.radius_m).is_some();
+            attempt.tracking_ticks += 1;
+            attempt.tracking_on_target_ticks += u64::from(on_target);
+            sample = Some(TraceEvent::TrackingSample {
+                tick: k,
+                target: target.id,
+                aim,
+                center_m,
+                on_target,
+            });
+        }
         self.next_tick = k + 1;
         let mut h = self.hash;
         self.hash_state(&mut h);
         self.hash = h;
+        sample
     }
 
     fn spawn(&mut self, k: u64, out: &mut Vec<SimRecord>) {
@@ -676,14 +942,23 @@ impl Sim {
             return;
         };
         let spec = stimuli.next(&self.flick);
-        let t = Target {
+        let mut t = Target {
             id: self.next_target_id,
             pos_m: spec.pos,
             vel_m_s: [0.0; 3],
             radius_m: spec.radius_m,
             spawn_tick: k,
             despawn_tick: self.lifetime_ticks.map(|l| k + l),
+            pursuit: None,
         };
+        if let Scenario::Training(family, config) = self.cfg.scenario {
+            if family == Family::CentreOut && stimuli.count() % 2 == 1 {
+                t.pos_m = [0.0, 0.0, -self.flick.distance_m];
+            }
+            let mut rng = self.last_trial_rng;
+            let seed = rng.next_u64() ^ u64::from(stimuli.count());
+            apply_motion(&mut t, family, config.motion_rad, seed);
+        }
         self.next_target_id += 1;
         if let Some(a) = &mut self.attempt {
             a.spawned += 1;
@@ -768,6 +1043,13 @@ impl Sim {
 
     /// Fixed serialisation of the whole state (hash.rs rules).
     fn hash_state(&self, h: &mut Fnv) {
+        if let Scenario::Training(family, config) = self.cfg.scenario {
+            h.bytes(family.id().as_bytes());
+            h.u32(config.spacing_ms);
+            h.f64(config.motion_rad);
+            h.u32(config.score_scale);
+            h.bool(config.weight_accuracy);
+        }
         h.u64(self.next_tick);
         h.opt_u64(self.last_frame);
         h.i64(self.camera.yaw_units());
@@ -872,4 +1154,8 @@ fn hash_attempt(h: &mut Fnv, a: &Attempt) {
     }
     h.i64(a.ttk_sum_ns);
     h.f64(a.ang_err_sum_rad);
+    if a.tracking {
+        h.u64(a.tracking_ticks);
+        h.u64(a.tracking_on_target_ticks);
+    }
 }

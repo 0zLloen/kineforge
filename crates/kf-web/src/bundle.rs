@@ -73,9 +73,35 @@ pub(crate) fn inspect(input: &[u8]) -> Result<Value, String> {
         Some(Err(message)) => json!({"error": message, "identical": false}),
         None => Value::Null,
     };
-    Ok(
-        json!({"id": header.session_id, "counts": valid.counts, "end": valid.session_end, "replay": replay}),
-    )
+    let id = header.rest.get("scenario").and_then(|v| v["id"].as_str());
+    let static_flick = if id == Some(kf_sim::flick::SCENARIO_ID) {
+        match kf_analytics::analyze_static_flick(raw) {
+            Ok(report) => json!({
+                "summary": report.summary,
+                "session_identity_sha256": report.session_identity_sha256,
+                "trajectory_status": report.trajectory_status,
+            }),
+            Err(error) => json!({"error": error.to_string()}),
+        }
+    } else {
+        Value::Null
+    };
+    let tracking = if matches!(id, Some("tracking.smooth" | "tracking.reactive")) {
+        match kf_analytics::analyze_tracking(raw) {
+            Ok(report) => json!(report),
+            Err(error) => json!({"error": error.to_string()}),
+        }
+    } else {
+        Value::Null
+    };
+    Ok(json!({
+        "id": header.session_id,
+        "counts": valid.counts,
+        "end": valid.session_end,
+        "replay": replay,
+        "static_flick": static_flick,
+        "tracking": tracking,
+    }))
 }
 
 fn validate_complete(raw: &[u8]) -> Result<validate::Report, String> {

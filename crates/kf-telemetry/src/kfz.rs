@@ -30,6 +30,21 @@ pub const DERIVED_TABLES: [&str; 12] = [
     "clock_sync",
 ];
 
+/// Computed reports that can accompany the re-encoded records.
+pub const ANALYSIS_TABLES: [&str; 6] = [
+    "trials",
+    "metrics",
+    "flicks",
+    "fitts",
+    "directional_bias",
+    "tracking_error",
+];
+
+/// Names of the raw-record and analysis Parquet tables allowed in a bundle.
+pub fn table_names() -> impl Iterator<Item = &'static str> {
+    DERIVED_TABLES.into_iter().chain(ANALYSIS_TABLES)
+}
+
 /// The required member: the raw log, or a recovered session's recovered
 /// byte stream.
 pub const RAW: &str = "raw.kflog";
@@ -42,7 +57,7 @@ fn allowed(name: &str) -> bool {
     matches!(name, RAW | "manifest.json" | "FORMAT.md")
         || name
             .strip_suffix(".parquet")
-            .is_some_and(|t| DERIVED_TABLES.contains(&t))
+            .is_some_and(|t| DERIVED_TABLES.contains(&t) || ANALYSIS_TABLES.contains(&t))
 }
 
 #[derive(Debug)]

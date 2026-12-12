@@ -249,7 +249,48 @@ the firmware version.
 
 **Designs.**
 - **Flick (discrete pointing).** Targets at controlled angular distances D and angular widths W, directions drawn from a balanced set (e.g. 16 or 24 directions × distances), order seeded. Metrics: movement time, reaction time (stimulus onset → first movement above threshold), endpoint error (signed, along and across the movement axis), overshoot, number of submovements, Fitts throughput with effective width W_e = 4.133·SD_endpoints (ISO 9241-411 practice; Soukoreff & MacKenzie 2004).
-- **Tracking (continuous).** Target trajectories from seeded smooth noise (sum of sinusoids with non-harmonic frequencies, so the human cannot learn the period) at controlled speed spectra. Metrics: RMS angular error, time-on-target, lag via cross-correlation, gain/phase per frequency.
+
+  **Static-flick trajectory report.** Replay samples the aim after each
+  applied motion. The analysis window is the appearance of an isolated
+  target through its first shot. The detector marks onset at the first
+  sample at least 0.2° from the spawn aim with estimated segment speed at
+  least 20°/s, using intervals bounded to 0.125–10 ms. Movement time runs
+  from onset to shot. Overshoot is the maximum distance past the target's
+  centre along the spawn-to-target great circle. A qualifying bout after
+  30 ms of quiet or a confirmed along-axis reversal of at least 0.2° counts
+  as one corrective burst. The thresholds define this report's operational
+  measurements. The timing origin is simulated target appearance. Physical
+  stimulus timing has its own measurement procedure. [First-person movement segmentation study](https://arxiv.org/html/2203.12050)
+
+  **Static-flick Fitts throughput.** Use the first shot associated with an
+  isolated target, including misses, if the endpoint and a positive verified
+  onset-to-shot time are available. The effective amplitude is the mean of
+  the spawn-to-target angle plus signed along-axis endpoint error. Effective
+  width is `4.133 × sample SD(along error)`. Divide
+  `log₂(1 + effective amplitude / effective width)` by mean movement time in
+  seconds. Report a null rate below three samples, for effective widths at or
+  below 10⁻¹² rad, or for nonpositive mean amplitude. This is a descriptive
+  estimate across the session's mix of target widths and distances. A
+  controlled Fitts experiment estimates each amplitude/width condition
+  separately. [Fitts throughput method](https://www.yorku.ca/mack/ijhcs2004.html)
+
+  **Directional bias.** Group each target's first shot with a measurable
+  endpoint into eight 45° sectors centred on the camera's right, up-right,
+  up, up-left, left, down-left, down, and down-right directions at spawn.
+  Each sector reports signed means and two-sided 95% Student t intervals for
+  along- and across-axis error. The intervals use sample variance and require
+  two observations. They assume independent observations within each sector
+  and apply to one axis and sector at a time. [Student t interval for a mean](https://www.itl.nist.gov/div898/handbook/eda/section3/eda352.htm)
+- **Tracking (continuous).** Smooth pursuit uses a seeded sum of sinusoids.
+  Reactive pursuit joins seeded waypoints at fixed intervals. The report uses
+  verified simulation ticks with a live target to compute RMS angular error
+  and time on target. It omits ticks from frames with input loss or capped
+  catch-up. Lag maximizes normalized target/aim direction correlation over
+  ±500 ms, using samples at up to 100 Hz and at least 50 valid pairs. Each
+  uninterrupted path is centred separately so changes between paths do not
+  create a lag signal. Positive lag means the aim follows the target on the
+  simulation clock. Spectral gain and phase are follow-up research metrics.
+  [Tracking lag method](https://pmc.ncbi.nlm.nih.gov/articles/PMC6286357/)
 - **Switching / reactive.** Target jumps at random times; metric: reaction time, re-acquisition time.
 - **Dynamic flick (moving targets).** Seeded target speed and velocity direction relative to the flick vector (toward / away / tangential); metrics: endpoint error relative to the target at click time, signed lead/lag along target velocity, time-to-hit vs speed. Target velocity is an explicit factor.
 

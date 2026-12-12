@@ -170,9 +170,9 @@ match native replay bit for bit. The isolated verification branch passed the
 Chromium and Firefox jobs, including forced quota exhaustion and the
 fallback checks. [GitHub Actions run 48821944763](https://github.com/0zLloen/kineforge/actions/runs/48821944763)
 
-The public demo runs on GitHub Pages from the `codex/m8-pages` build-only
-branch at commit `8a7addd`. Build `3a73d66233db3915` uses the browser's
-reduced timing precision on this host. The live smoke verified the served
+The public demo debuted on GitHub Pages from the `codex/m8-pages` build-only
+branch at commit `8a7addd`. The host uses the browser's reduced timing
+precision. The first live smoke for build `3a73d66233db3915` verified the served
 assets, scripted recording and export, bit-identical native replay, and
 an offline reload. [Live demo](https://0zlloen.github.io/kineforge/) · [Published build](https://github.com/0zLloen/kineforge/tree/codex/m8-pages)
 
@@ -185,11 +185,57 @@ Flick segmentation, endpoint error (along/across), overshoot, submovements, reac
 
 **Acceptance:** hand-computed and synthetic-trajectory fixtures with known answers; identical results native vs wasm (declared tolerance for float kernels); derived Parquet tables carry provenance metadata.
 
+**Status 2026-12-11. M9 software and fixture checks complete locally.** Use
+`kf-cli analyze <raw.kflog | session-dir>` for per-shot JSON and a session
+summary. The browser can analyze saved recordings and imported sessions.
+The report includes accuracy, signed along/across endpoint error, angular
+target width, target age in simulation ticks, and KFLOG/input provenance.
+Drain-faithful replay supplies the applied aim between target spawn and its
+first shot for movement onset, movement time, peak overshoot, and corrective
+bursts. A pause or input gap leaves trajectory metrics null for the affected
+shot while preserving its recorded endpoint. Hand-computed and scripted
+fixtures pass natively and under WASI. A scripted session imported in Chromium
+and Firefox matched the native CLI for onset (10.25 ms after spawn), movement
+time (40.25 ms), peak overshoot (0.04 rad), and one corrective burst.
+The report also gives a descriptive Fitts throughput estimate across the
+session's target sizes and distances, plus mean directional endpoint bias
+and 95% confidence intervals in eight movement sectors. Scripted recordings
+from Chromium (WebGPU and WebGL2) and Firefox (WebGL2) matched their native
+CLI reports within `10⁻¹² × max(1, |expected|)` for numeric fields. The smooth
+and reactive tracking reports add RMS angular error, time on target, and
+cross-correlation lag. Chromium and Firefox scripted sessions matched native
+analysis and recovered the scripted delay at the 10 ms lag resolution.
+`kf-cli export` writes typed `trials`, `metrics`, `flicks`, `fitts`,
+`directional_bias`, and `tracking_error` tables as applicable. Readback tests
+verify provenance, missing values, recovery and `.kfz` archive round trips.
+
+The larger arena, fullscreen controls, and shot-endpoint analysis are live
+on GitHub Pages as build `35e875b08a615c34`, published from `codex/m8-pages`
+at `99fbc0e`. Live Chromium (WebGPU and WebGL2) and Firefox (WebGL2) reports
+matched the native CLI for saved and imported scripted sessions. Chromium
+also passed fullscreen entry and exit during recording and the embedded
+mobile fallback. All three profiles passed offline reload. [Live demo](https://0zlloen.github.io/kineforge/) · [Published build](https://github.com/0zLloen/kineforge/tree/99fbc0ebf9fc9292589533dea5e6bbffade308db)
+
 ## M10 — Aim trainer v1
 
 Scenario file format; families: static flick, dynamic flick (moving targets), centre-out, switching, reflex, precision, smooth tracking, reactive tracking, with shared pacing parameters (AIMLABS_RESEARCH.md §5 — KineForge's own designs); configurable scoring models over score-eligible metrics only; the `kf-sim` `experiment` module (seeded condition/block schedules, ABBA/Latin-square, warm-up flags, block annotations, one linked session per block, header `experiment` object); egui menus/results; benchmark mode with fixed seeds.
 
 **Acceptance:** every family and every experiment schedule reproducible from seed (hash test); scoring fixtures; usability pass on native and web; N1/N2 hold in the heaviest scenario.
+
+**Status 2026-12-11. Trainer software implemented locally.** The native and
+browser trainers expose all eight families. Native accepts versioned JSON
+scenarios and scheduled experiment blocks, and both apps offer unrecorded
+mouse practice. Hash and scoring fixtures cover all eight modes natively and
+under WASI. ABBA, Latin-square, and seeded random order fixtures verify
+schedule reproducibility. Recorded native blocks carry the condition,
+configuration fingerprint and warm-up markers. Hardware usability remains
+open. [Trainer guide](TRAINER.md)
+
+**H1 performance, 2026-12-12.** The five-minute, 64-target switching run
+passed N1 and N2 with all 49,500 measured frames focused. CPU p99 was 0.275 ms,
+frame-start p99 was 6.071 ms, and zero intervals exceeded 9.091 ms. The
+scripted session validated and replayed bit-identically.
+[H1 benchmark results](PERFORMANCE_PLAN.md#9-m10-maximum-concurrency-foreground-run-on-h1-2026-12-12)
 
 ## M11 — Calibration (Open Directional DPI)
 
@@ -197,17 +243,44 @@ Port the authoritative calibration analysis (frozen with fixtures from real logs
 
 **Acceptance:** analysis output equals the frozen fixtures; exported profiles byte-equal ODD's serializer; held-out validation report generated; **profile export refused for sources outside the calibration-validity rule** (EXPERIMENT_PLAN E8; e.g. accelerated browser streams); E8 step 0 (hidraw vs browser fit comparison) reported; firmware round-trip on the Glorious mouse (with your consent; device writes are irreversible-ish operations).
 
+**Status 2026-12-11. Offline tools and protocol checks implemented.** ODD
+JSON and binary profile conversion matches upstream vectors. The calibration
+report matches the authoritative analysis on a synthetic fixture and reports
+seeded held-out error. Adjusted input is diagnostic only. Imported trajectory
+JSON provides declared provenance, so the report is ineligible for fitted
+firmware export. Feature-report and QMK framing match upstream C vectors.
+The direct Linux and WebHID transports verify volatile writes in mock tests.
+Frozen eligible real logs, the E8 dual-source comparison, and a consented
+device round trip remain open. [Calibration guide](CALIBRATION.md)
+
 ## M12 — Measurement tooling
 
 Photodiode + microcontroller rig firmware and host tool; E5 latency and E6 pacing report generators; programmable HID count source firmware.
 
 **Acceptance:** rig self-test (LED loopback) shows ≤0.1 ms timing error; baseline N11 latency numbers recorded per configuration.
 
+**Status 2026-12-11. Offline reports and portable rig core implemented.**
+`kf-cli measure` reads external rig-clock latency samples and KFLOG pacing.
+Synthetic checks cover the LED self-test logic, count patterns, and the
+distinction between host and present timing. The portable core builds for
+Cortex-M4. Board integration, physical loopback, and N11 baselines remain
+open. [Measurement tools](../tools/measurement/README.md)
+
 ## M13 — Packaging and release
 
 cargo-dist release workflow; .app/.dmg (signed + notarised on macOS runners), MSI (signed), deb/AppImage; web deploy; licence notices (cargo-about); SBOM.
 
 **Acceptance:** clean-machine install tests per OS; web deploy passes the smoke suite against production headers; unsigned release artifacts rebuild bit-identically and their SHA-256s are published next to the SBOM.
+
+**Status 2026-12-11. Unsigned packaging prepared locally.** Linux tar and
+Debian packages include a checksum manifest, a Cargo dependency SBOM, and
+available third-party notices. Two independent x86-64 Linux builds produced
+byte-identical archives and SBOMs. Both programs passed help-command smoke
+checks from extracted packages. The desktop packager stages macOS and Windows
+archives and supports platform tools for `.dmg` and `.msi`. Package metadata
+and ZIP reproducibility pass in portable tests. Native installer rehearsals,
+distribution notices, signing, clean-machine checks, and publication remain
+open. [Release packaging](RELEASE_PACKAGING.md)
 
 ## F — Future extensions (each only when a concrete need exists)
 

@@ -342,7 +342,7 @@ On disk a session is a directory `sessions/<session-id>/` holding
 recovery), `manifest.json` (convenience copy of header, declarations (up to
 256 KiB of their JSON; `declarations_omitted` counts the rest), end record
 and file hashes; regenerable) and derived Parquet tables (re-encoded
-committed records; regenerable, not needed to read a session).
+committed records and computed analytics, all regenerable).
 
 A `.kfz` export is a ZIP archive:
 
@@ -353,8 +353,8 @@ A `.kfz` export is a ZIP archive:
   `manifest.json`, `FORMAT.md` (this file), or `<table>.parquet` with
   `<table>` ∈ `input_motion`, `input_events`, `frames`, `frame_timing`,
   `drains`, `sim_camera`, `sim_targets`, `sim_shots`, `sim_control`,
-  `annotations`, `app_results`, `clock_sync`; no directories, paths or
-  duplicates;
+  `annotations`, `app_results`, `clock_sync`, `trials`, `metrics`, `flicks`,
+  `fitts`, `directional_bias`, `tracking_error`. Names are unique and flat.
 - a recovered session is exported with its recovered byte stream as
   `raw.kflog` and no sidecar;
 - KineForge stamps every member 1980-01-01 00:00 with a Unix "made by", so

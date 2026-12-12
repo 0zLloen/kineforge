@@ -20,7 +20,7 @@ use kf_store::{DERIVED, MANIFEST, RAW, RESERVE, SIDECAR, SessionWriter, WriterOp
 use kf_telemetry::json::{
     ClockDomain, SCHEMA, SessionEnd, SessionHeader, SourceDeclaration, end_reason,
 };
-use kf_telemetry::kfz::DERIVED_TABLES;
+use kf_telemetry::kfz::table_names;
 use kf_telemetry::validate::{Report, validate};
 use kf_telemetry::{FlushPolicy, GroupReader, Record, Recorder};
 use serde_json::{Map, Value, json};
@@ -338,7 +338,7 @@ fn check_out(out: &Path, session_id: &str) -> io::Result<()> {
         .map(|d| d.join(session_id))
         .into();
     paths.extend([RAW, RESERVE, SIDECAR, MANIFEST].map(|f| bundle.join(f)));
-    paths.extend(DERIVED_TABLES.map(|t| derived.join(format!("{t}.parquet"))));
+    paths.extend(table_names().map(|t| derived.join(format!("{t}.parquet"))));
     let ignored = Command::new("git")
         .arg("-C")
         .arg(existing)

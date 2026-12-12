@@ -16,7 +16,7 @@ WEB = Path(__file__).resolve().parent
 ROOT = WEB.parent
 TARGET = "wasm32-unknown-unknown"
 MARKER = ".kineforge-build"
-SHELL_ASSETS = ("app.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js")
+SHELL_ASSETS = ("app.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js", "odd.js")
 BROTLI_QUALITY = 6
 SIZE_CEILING = 6_000_000
 

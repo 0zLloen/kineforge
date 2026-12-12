@@ -1,10 +1,11 @@
 //! Shared native and headless simulation/recording path.
 
-use kf_core::records::{control_action, control_reason, frame_flags};
+use kf_core::records::{annotation_code, control_action, control_reason, frame_flags};
 use kf_core::{
-    ClockKind, ClockMeaning, FrameTiming, InputEvent, LinearSensitivity, Nanos, Radians,
-    SceneTarget, SceneView, ValueScale,
+    Annotation, ClockKind, ClockMeaning, FrameTiming, InputEvent, LinearSensitivity, Nanos,
+    Radians, SceneTarget, SceneView, ValueScale,
 };
+use kf_sim::experiment::ExperimentLink;
 use kf_sim::flick::{DEFAULT_RAD_PER_COUNT, DEFAULT_SEED, DEFAULT_VERTICAL_FOV_DEG};
 use kf_sim::{Control, FrameIn, Scenario, Sim, SimConfig, SimRecord};
 use kf_store::{SessionWriter, WriterOptions};
@@ -24,6 +25,8 @@ mod allocation_tests;
 pub struct Settings {
     pub sensitivity: f64,
     pub vertical_fov_deg: f64,
+    pub scenario: Scenario,
+    pub seed: u64,
 }
 
 impl Default for Settings {
@@ -31,13 +34,15 @@ impl Default for Settings {
         Self {
             sensitivity: 1.0,
             vertical_fov_deg: DEFAULT_VERTICAL_FOV_DEG,
+            scenario: Scenario::StaticFlick(kf_sim::FlickConfig::default()),
+            seed: DEFAULT_SEED,
         }
     }
 }
 
 impl Settings {
     pub fn sim_config(self, value_scale: ValueScale) -> SimConfig {
-        SimConfig::new(
+        let mut config = SimConfig::new(
             LinearSensitivity {
                 yaw_rad_per_unit: DEFAULT_RAD_PER_COUNT,
                 pitch_rad_per_unit: DEFAULT_RAD_PER_COUNT,
@@ -46,8 +51,10 @@ impl Settings {
                 invert_y: false,
             },
             value_scale,
-            DEFAULT_SEED,
-        )
+            self.seed,
+        );
+        config.scenario = self.scenario;
+        config
     }
 }
 
@@ -124,7 +131,7 @@ pub struct Run {
 
 impl Run {
     pub fn new(cfg: SimConfig) -> io::Result<Self> {
-        let Scenario::StaticFlick(flick) = cfg.scenario;
+        let flick = cfg.scenario.flick_config();
         let sim =
             Sim::new(cfg).map_err(|e| io::Error::other(format!("simulation config: {e:?}")))?;
         Ok(Self {
@@ -169,7 +176,7 @@ impl Run {
         self.targets.clear();
         self.targets
             .extend(self.sim.targets().iter().map(|t| SceneTarget {
-                center_m: t.pos_m,
+                center_m: self.sim.target_position(t),
                 radius_m: t.radius_m,
             }));
         SceneView {
@@ -186,6 +193,7 @@ pub struct Recording {
     writer: SessionWriter,
     dir: PathBuf,
     storage_lost: bool,
+    experiment: Option<ExperimentLink>,
 }
 
 impl Recording {
@@ -195,22 +203,62 @@ impl Recording {
         settings: Settings,
         domains: Vec<ClockDomain>,
         render: Option<Value>,
+        experiment: Option<ExperimentLink>,
     ) -> io::Result<Self> {
         let session_id = kf_store::new_session_id();
-        let header = header(cfg, settings, session_id, domains, render);
+        let header = header(
+            cfg,
+            settings,
+            session_id,
+            domains,
+            render,
+            experiment.as_ref(),
+        );
         let recorder = Recorder::new(&header, FlushPolicy::default()).map_err(io::Error::other)?;
         let dir = kf_store::create_session_dir(root, &header.session_id)?;
         let writer = SessionWriter::create(&dir, WriterOptions::default())?;
-        Ok(Self {
+        let mut recording = Self {
             recorder,
             writer,
             dir,
             storage_lost: false,
-        })
+            experiment,
+        };
+        recording.mark_experiment(Nanos(0), true)?;
+        Ok(recording)
     }
 
     pub fn push(&mut self, record: Record) -> io::Result<()> {
         self.recorder.push(record).map_err(io::Error::other)
+    }
+
+    fn mark_experiment(&mut self, now: Nanos, start: bool) -> io::Result<()> {
+        let Some(link) = &self.experiment else {
+            return Ok(());
+        };
+        let text =
+            json!({"block_index": link.block_index, "condition_id": link.condition_id}).to_string();
+        let codes = match (start, link.warmup) {
+            (true, true) => &[
+                annotation_code::BLOCK_START,
+                annotation_code::CONDITION,
+                annotation_code::WARMUP_START,
+            ][..],
+            (true, false) => &[annotation_code::BLOCK_START, annotation_code::CONDITION][..],
+            (false, true) => &[annotation_code::WARMUP_END, annotation_code::BLOCK_END][..],
+            (false, false) => &[annotation_code::BLOCK_END][..],
+        };
+        for &code in codes {
+            self.push(Record::Annotation(Annotation {
+                t_ns: now,
+                code,
+                source: None,
+                first_seq: 0,
+                lost: None,
+                text: text.clone(),
+            }))?;
+        }
+        Ok(())
     }
 
     pub fn frame(&mut self, mut message: FrameMessage, now: Nanos) -> io::Result<FrameMessage> {
@@ -240,6 +288,9 @@ impl Recording {
     }
 
     pub fn finish(mut self, now: Nanos, reason: &str) -> io::Result<PathBuf> {
+        if !self.storage_lost {
+            self.mark_experiment(now, false)?;
+        }
         self.cut(now);
         let status = self.writer.drain();
         self.storage_lost |= status.storage_error;
@@ -295,26 +346,24 @@ fn header(
     session_id: String,
     clock_domains: Vec<ClockDomain>,
     render: Option<Value>,
+    experiment: Option<&ExperimentLink>,
 ) -> SessionHeader {
-    let Scenario::StaticFlick(flick) = cfg.scenario;
+    let (scenario, scoring) = kf_telemetry::replay::scenario_metadata(&cfg.scenario);
     let s = cfg.sensitivity;
     let mut rest: kf_telemetry::json::Rest = [
         (
             "app".into(),
             json!({"name": "kf-trainer", "version": env!("CARGO_PKG_VERSION")}),
         ),
-        (
-            "scenario".into(),
-            json!({"id": "flick.static", "version": 1, "config": flick}),
-        ),
-        (
-            "scoring".into(),
-            json!({"model": "kf.flick.v1", "scoring_version": 1}),
-        ),
+        ("scenario".into(), scenario),
+        ("scoring".into(), scoring),
     ]
     .into();
     if let Some(render) = render {
         rest.insert("render".into(), render);
+    }
+    if let Some(experiment) = experiment {
+        rest.insert("experiment".into(), json!(experiment));
     }
     SessionHeader {
         schema: SCHEMA.into(),

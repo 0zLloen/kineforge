@@ -5,6 +5,8 @@ mod browser;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod bundle;
 #[cfg(target_arch = "wasm32")]
+mod odd;
+#[cfg(target_arch = "wasm32")]
 mod render;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod session;

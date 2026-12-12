@@ -19,6 +19,8 @@ pub mod iohid_decode;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(all(feature = "odd-hid", not(target_arch = "wasm32")))]
+pub mod odd;
 pub mod rawinput_decode;
 pub mod ring;
 pub mod sink;

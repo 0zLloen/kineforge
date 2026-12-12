@@ -28,6 +28,9 @@ jobs:
       - name: N5 steady-state allocation guard
         if: matrix.os == 'ubuntu-24.04'
         run: cargo test --locked -p kf-trainer --features alloc-probe n5_steady_state_allocations -- --nocapture
+      - name: Optional ODD direct hardware transport with mocks
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo test --locked -p kf-input --features odd-hid odd::
       - name: E11 DX12 readback with WARP
         if: matrix.os == 'windows-2025'
         env:
@@ -44,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
-      - run: cargo check --locked --target wasm32-unknown-unknown -p kf-core -p kf-dirgain -p kf-input -p kf-render -p kf-sim -p kf-telemetry
+      - run: cargo check --locked --target wasm32-unknown-unknown -p kf-core -p kf-dirgain -p kf-input -p kf-render -p kf-sim -p kf-telemetry -p kf-analytics
       - run: cargo check --locked --target thumbv7em-none-eabihf -p kf-dirgain
       - run: ci/clippy-canary.sh
       - run: ci/reproducible.sh
@@ -108,8 +111,10 @@ jobs:
         working-directory: web/tests
       - name: W1 compressed transfer size
         run: node web/tests/browser.mjs size
+      - name: ODD direct WebHID exchange with a mock device
+        run: node web/tests/odd.mjs
       - name: Chromium E11 readback, OPFS, export/import and W10 quota
-        run: node web/tests/browser.mjs smoke chromium-webgpu chromium-webgl2 quota degradation pointer-practice
+        run: node web/tests/browser.mjs smoke chromium-webgpu chromium-webgl2 quota degradation pointer-practice fullscreen scenarios
       - name: Firefox WebGL2 and native replay on virtual X11
         env:
           KF_WEB_FIREFOX_HEADED: '1'
@@ -117,4 +122,4 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
         run: |
           sudo apt-get install -y --no-install-recommends xvfb xauth libegl-mesa0 libgl1-mesa-dri
-          xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' node web/tests/browser.mjs smoke firefox-webgl2
+          xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' node web/tests/browser.mjs smoke firefox-webgl2 tracking

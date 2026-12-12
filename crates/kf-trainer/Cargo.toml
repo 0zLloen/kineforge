@@ -22,7 +22,7 @@ kf-input = { path = "../kf-input" }
 kf-render = { path = "../kf-render" }
 kf-sim = { path = "../kf-sim", features = ["serde"] }
 kf-store = { path = "../kf-store" }
-kf-telemetry = { path = "../kf-telemetry" }
+kf-telemetry = { path = "../kf-telemetry", features = ["replay"] }
 pollster = "0.4"
 rtrb = "0.3"
 serde_json = "1"

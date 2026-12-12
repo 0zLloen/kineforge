@@ -1,6 +1,6 @@
 [package]
 name = "kf-cli"
-description = "KineForge command line: validate, inspect, dump, recover, export, pack/unpack, replay, golden files, telemetry benchmarks, input capture."
+description = "KineForge command line: validate, inspect, dump, recover, export, pack/unpack, replay, analytics, golden files, telemetry benchmarks, input capture."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,21 +9,28 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+odd-hid = ["kf-input/odd-hid"]
+
 [[bin]]
 name = "kf-cli"
 path = "src/main.rs"
 
 [dependencies]
+kf-analytics = { path = "../kf-analytics" }
 kf-core = { path = "../kf-core", features = ["serde"] }
+kf-dirgain = { path = "../kf-dirgain" }
+kf-sim = { path = "../kf-sim", features = ["serde"] }
 kf-telemetry = { path = "../kf-telemetry", features = ["parquet", "replay"] }
 kf-store = { path = "../kf-store" }
 kf-input = { path = "../kf-input" }
+libm = "=0.2.16"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [dev-dependencies]
-kf-sim = { path = "../kf-sim", features = ["serde"] }
-kf-dirgain = { path = "../kf-dirgain" }
-libm = "=0.2.16"
+arrow-array = { version = "60", default-features = false }
+parquet = { version = "60", default-features = false, features = ["arrow", "zstd"] }
 
 # examples/e1_uinput.rs only.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

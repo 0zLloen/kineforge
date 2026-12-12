@@ -1,14 +1,18 @@
 //! winit owns the window and cursor. Only the explicit live-session action
 //! opens a capture backend. The preview has no capture or file output.
 
+use crate::latency_patch::OpticalPatch;
 use crate::live::{self, Live};
+use crate::practice::Practice;
 use crate::session::Settings;
 use crate::timing::{FrameAllocations, FrameSample, Measurement};
 use egui::{Align2, Color32, RichText};
 use kf_core::records::control_reason;
 use kf_core::{FrameTiming, Radians, SceneTarget, SceneView};
-use kf_sim::flick::{DEFAULT_SEED, FlickGen};
-use kf_sim::{FlickConfig, TrialState};
+use kf_sim::experiment::ExperimentLink;
+use kf_sim::flick::FlickGen;
+use kf_sim::training::Family;
+use kf_sim::{FlickConfig, Scenario, TrialState};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -20,10 +24,10 @@ use std::{
 use wgpu::{CurrentSurfaceTexture, PresentMode};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{DeviceId, ElementState, StartCause, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{CursorGrabMode, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 const BG: Color32 = Color32::from_rgb(15, 25, 34);
 const PANEL: Color32 = Color32::from_rgb(22, 36, 47);
@@ -39,6 +43,7 @@ const REALTIME_RENDER_CPU_LIMIT_US: u64 = 100_000;
 pub enum Launch {
     Preview,
     X11(u16),
+    OpticalPatch(Option<u16>),
     PreviewTiming(usize),
     Benchmark(Benchmark),
 }
@@ -50,11 +55,18 @@ pub struct Benchmark {
     pub realtime_render: bool,
 }
 
-pub fn run(launch: Launch) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    launch: Launch,
+    settings: Settings,
+    fixed_scenario: bool,
+    experiment: Option<ExperimentLink>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let loop_ = EventLoop::new()?;
+    let latency_patch = matches!(&launch, Launch::OpticalPatch(_));
     let (device, measurement, benchmark) = match launch {
         Launch::Preview => (None, None, None),
         Launch::X11(id) => (Some(id), None, None),
+        Launch::OpticalPatch(device) => (device, None, None),
         Launch::PreviewTiming(frames) => (None, Some(Measurement::preview(frames)), None),
         Launch::Benchmark(options) => (
             None,
@@ -64,20 +76,21 @@ pub fn run(launch: Launch) -> Result<(), Box<dyn std::error::Error>> {
     };
     let capture_help = match device {
         Some(id) => live::backend(id).err().map(|error| error.to_string()),
-        None => Some("Launch with --x11-device ID to enable local recording.".into()),
+        None if cfg!(target_os = "linux") => {
+            Some("Practice is unrecorded. Launch with --x11-device ID for X11 recording.".into())
+        }
+        None => Some("Practice is unrecorded.".into()),
     };
-    let config = FlickConfig::default();
-    let preview = FlickGen::new(DEFAULT_SEED, 0, &config).next(&config);
     let mut app = Trainer {
         device,
         capture_help,
         gfx: None,
         live: None,
-        settings: Settings::default(),
-        preview: [SceneTarget {
-            center_m: preview.pos,
-            radius_m: preview.radius_m,
-        }],
+        practice: None,
+        settings,
+        preview: preview_target(settings),
+        fixed_scenario,
+        experiment,
         notice: None,
         last_cpu_ms: None,
         last_frame_at: None,
@@ -90,6 +103,7 @@ pub fn run(launch: Launch) -> Result<(), Box<dyn std::error::Error>> {
         rendered_state: None,
         measurement,
         benchmark,
+        latency_patch,
         fatal: None,
         occluded: false,
     };
@@ -100,12 +114,29 @@ pub fn run(launch: Launch) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn preview_target(settings: Settings) -> [SceneTarget; 1] {
+    let config = settings.scenario.flick_config();
+    let target = FlickGen::new(settings.seed, 0, &config).next(&config);
+    let center_m = if matches!(settings.scenario, Scenario::Training(Family::CentreOut, _)) {
+        [0.0, 0.0, -config.distance_m]
+    } else {
+        target.pos
+    };
+    [SceneTarget {
+        center_m,
+        radius_m: target.radius_m,
+    }]
+}
+
 struct Trainer {
     device: Option<u16>,
     capture_help: Option<String>,
     gfx: Option<Graphics>,
     live: Option<Live>,
+    practice: Option<Practice>,
     settings: Settings,
+    fixed_scenario: bool,
+    experiment: Option<ExperimentLink>,
     preview: [SceneTarget; 1],
     notice: Option<(String, bool)>,
     last_cpu_ms: Option<f64>,
@@ -114,11 +145,12 @@ struct Trainer {
     last_present_end: Option<Instant>,
     last_interval_ms: Option<f64>,
     next_stats_refresh: Instant,
-    hud_status: Option<(&'static str, u64, u64)>,
+    hud_status: Option<(&'static str, u64, u64, Option<f64>)>,
     pending_timing: Option<FrameTiming>,
     rendered_state: Option<([u32; 2], f64, PresentMode)>,
     measurement: Option<Measurement>,
     benchmark: Option<Benchmark>,
+    latency_patch: bool,
     fatal: Option<io::Error>,
     occluded: bool,
 }
@@ -140,17 +172,38 @@ impl ApplicationHandler for Trainer {
             return;
         }
         events.listen_device_events(DeviceEvents::Never);
+        let minimum = LogicalSize::new(480.0, 360.0);
+        let preferred = LogicalSize::new(1440.0, 900.0);
+        let initial_size = if self.measurement.is_some() {
+            LogicalSize::new(1080.0, 680.0)
+        } else if let Some(monitor) = events
+            .primary_monitor()
+            .or_else(|| events.available_monitors().next())
+        {
+            let screen = monitor.size().to_logical::<f64>(monitor.scale_factor());
+            LogicalSize::new(
+                (screen.width * 0.9).clamp(minimum.width, preferred.width),
+                (screen.height * 0.9).clamp(minimum.height, preferred.height),
+            )
+        } else {
+            preferred
+        };
+        let title = if self.latency_patch {
+            "KineForge · Optical test"
+        } else {
+            "KineForge"
+        };
         let attributes = Window::default_attributes()
-            .with_title("KineForge — Static flick")
-            .with_inner_size(LogicalSize::new(1080, 680))
-            .with_min_inner_size(LogicalSize::new(480, 360))
+            .with_title(title)
+            .with_inner_size(initial_size)
+            .with_min_inner_size(minimum)
             .with_active(
                 self.measurement.is_none() || self.benchmark.as_ref().is_some_and(|b| b.foreground),
             );
         match events
             .create_window(attributes)
             .map_err(io::Error::other)
-            .and_then(|window| Graphics::new(Arc::new(window), events))
+            .and_then(|window| Graphics::new(Arc::new(window), events, self.latency_patch))
         {
             Ok(graphics) => {
                 if let Some(benchmark) = &self.benchmark {
@@ -195,6 +248,7 @@ impl ApplicationHandler for Trainer {
 
     fn suspended(&mut self, events: &ActiveEventLoop) {
         self.end(control_reason::VISIBILITY_HIDDEN, None);
+        self.stop_practice(events, None);
         self.gfx = None;
         if self.benchmark.is_some() {
             self.fatal = Some(io::Error::other("The benchmark window was suspended."));
@@ -202,8 +256,18 @@ impl ApplicationHandler for Trainer {
         }
     }
 
-    fn exiting(&mut self, _events: &ActiveEventLoop) {
+    fn exiting(&mut self, events: &ActiveEventLoop) {
         self.end(control_reason::USER, None);
+        self.stop_practice(events, None);
+    }
+
+    fn device_event(&mut self, _events: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta: (x, y) } = event
+            && let Some(practice) = &mut self.practice
+            && self.gfx.as_ref().is_some_and(|gfx| gfx.window.has_focus())
+        {
+            practice.motion(x, y);
+        }
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -218,7 +282,7 @@ impl ApplicationHandler for Trainer {
             WindowEvent::CursorMoved {
                 device_id,
                 position,
-            } if self.live.is_some() => {
+            } if self.live.is_some() || self.practice.is_some() => {
                 gfx.trial_pointer = Some((*device_id, *position));
                 true
             }
@@ -229,7 +293,7 @@ impl ApplicationHandler for Trainer {
             WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }
             | WindowEvent::Touch(_)
-            | WindowEvent::KeyboardInput { .. } => self.live.is_some(),
+            | WindowEvent::KeyboardInput { .. } => self.live.is_some() || self.practice.is_some(),
             _ => false,
         };
         if !skip_ui_input {
@@ -238,19 +302,28 @@ impl ApplicationHandler for Trainer {
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
                 self.end(control_reason::USER, None);
+                self.stop_practice(events, None);
                 if self.benchmark.is_some() {
                     self.fatal = Some(io::Error::other("The benchmark window was closed."));
                 }
                 events.exit();
             }
             WindowEvent::Focused(false) if self.benchmark.is_none() => {
-                self.end(control_reason::FOCUS_LOST, None)
+                if let Some(patch) = &mut gfx.optical_patch {
+                    patch.reset();
+                }
+                self.end(control_reason::FOCUS_LOST, None);
+                self.stop_practice(events, None);
             }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 gfx.next_redraw = None;
                 if occluded {
+                    if let Some(patch) = &mut gfx.optical_patch {
+                        patch.reset();
+                    }
                     self.end(control_reason::VISIBILITY_HIDDEN, None);
+                    self.stop_practice(events, None);
                     if self.benchmark.is_some() {
                         self.fatal = Some(io::Error::other("The benchmark window was hidden."));
                         events.exit();
@@ -261,11 +334,32 @@ impl ApplicationHandler for Trainer {
             }
             WindowEvent::Resized(size) => gfx.resize([size.width, size.height]),
             WindowEvent::ScaleFactorChanged { .. } => gfx.hud_dirty = true,
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } if gfx.window.has_focus() => {
+                if let Some(practice) = &mut self.practice {
+                    practice.click(state == ElementState::Pressed);
+                }
+            }
+            // A fullscreen transition can move focus while the trial owns the cursor grab.
+            WindowEvent::KeyboardInput { event, .. }
+                if self.live.is_none()
+                    && self.practice.is_none()
+                    && self.measurement.is_none()
+                    && event.state == ElementState::Pressed
+                    && !event.repeat
+                    && event.logical_key == Key::Named(NamedKey::F11) =>
+            {
+                gfx.toggle_fullscreen();
+            }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
                     && event.logical_key == Key::Named(NamedKey::Escape) =>
             {
                 self.end(control_reason::USER, None);
+                self.stop_practice(events, None);
                 if self.benchmark.is_some() {
                     self.fatal = Some(io::Error::other("The benchmark was stopped."));
                     events.exit();
@@ -280,6 +374,7 @@ impl ApplicationHandler for Trainer {
                 }
                 if let Err(error) = self.redraw(events) {
                     self.end(control_reason::CONTEXT_LOST, Some(&error.to_string()));
+                    self.stop_practice(events, Some(error.to_string()));
                     self.fatal = Some(error);
                     events.exit();
                 }
@@ -312,6 +407,18 @@ impl Trainer {
                 return Err(io::Error::other(detail));
             }
         }
+        if let Some(practice) = &mut self.practice {
+            match practice.step() {
+                Err(error) => self.stop_practice(events, Some(error.to_string())),
+                Ok(()) => {
+                    if let Some(patch) =
+                        self.gfx.as_mut().and_then(|gfx| gfx.optical_patch.as_mut())
+                    {
+                        patch.observe(practice.records());
+                    }
+                }
+            }
+        }
         let window_start = Instant::now();
         let Some(gfx) = &mut self.gfx else {
             return Ok(());
@@ -329,34 +436,48 @@ impl Trainer {
             .map(|(live, start)| live.frame(start, None))
             .transpose()?
             .flatten();
-        let captured = self.live.is_some();
+        if let (Some(patch), Some(message)) = (&mut gfx.optical_patch, &frame_message) {
+            patch.observe(&message.records);
+        }
+        let practicing = self.practice.is_some();
+        let captured = self.live.is_some() || practicing;
         let attempt = self
             .live
             .as_ref()
-            .and_then(|live| live.run.sim.current_attempt());
+            .and_then(|live| live.run.sim.current_attempt())
+            .or_else(|| {
+                self.practice
+                    .as_ref()
+                    .and_then(|p| p.run.sim.current_attempt())
+            });
         let hits = attempt.map_or(0, |a| a.hits);
         let shots = attempt.map_or(0, |a| a.shots);
+        let time_on_target = attempt.and_then(|a| a.time_on_target());
         let status_text = match self.live.as_ref() {
             Some(_) if self.benchmark.is_some() => "Synthetic benchmark",
             Some(live) if live.run.sim.trial_state() == TrialState::Idle => {
                 "Opening selected X11 source…"
             }
             Some(_) => "Recording locally",
+            None if practicing => "Unrecorded practice",
             None => "Preview",
         };
         let mut action = HudAction {
             start: false,
+            practice: false,
+            toggle_fullscreen: false,
             mode: gfx.mode,
         };
         let hud_start = Instant::now();
         let metrics_due = window_start >= self.next_stats_refresh;
         if metrics_due || self.hud_status.is_none_or(|shown| shown.0 != status_text) {
-            self.hud_status = Some((status_text, hits, shots));
+            self.hud_status = Some((status_text, hits, shots, time_on_target));
             self.next_stats_refresh = window_start + STATS_REFRESH;
             gfx.hud_dirty = true;
         }
-        let (_, hits, shots) = self.hud_status.expect("HUD status initialized");
+        let (_, hits, shots, time_on_target) = self.hud_status.expect("HUD status initialized");
         let refresh_hud = gfx.hud_dirty || gfx.hud_repaint_at.is_some_and(|at| at <= hud_start);
+        let old_scenario = self.settings.scenario;
         let output = refresh_hud.then(|| {
             allocations.hud(|| {
                 let raw = gfx.egui_state.take_egui_input(&gfx.window);
@@ -366,28 +487,42 @@ impl Trainer {
                         Hud {
                             status: status_text,
                             captured,
+                            practicing,
+                            allow_practice: self.measurement.is_none() && self.experiment.is_none(),
                             hits,
                             shots,
+                            time_on_target,
+                            fixed_scenario: self.fixed_scenario || self.measurement.is_some(),
+                            fixed_settings: self.experiment.is_some(),
                             cpu_ms: self.last_cpu_ms,
                             interval_ms: self.last_interval_ms,
                             present_modes: &gfx.modes,
                             mode: gfx.mode,
+                            fullscreen: (!captured && self.measurement.is_none())
+                                .then(|| gfx.window.fullscreen().is_some()),
                             settings: &mut self.settings,
                             capture_help: self.capture_help.as_deref(),
                             notice: self.notice.as_ref(),
                         },
                     );
                     action.start |= response.start;
+                    action.practice |= response.practice;
+                    action.toggle_fullscreen |= response.toggle_fullscreen;
                     if response.mode != gfx.mode {
                         action.mode = response.mode;
                     }
                 })
             })
         });
+        if self.settings.scenario != old_scenario {
+            self.preview = preview_target(self.settings);
+            gfx.window.request_redraw();
+        }
         let hud_logic = hud_start.elapsed();
-        let scene = match &mut self.live {
-            Some(live) => live.run.scene(self.settings),
-            None => SceneView {
+        let scene = match (&mut self.live, &mut self.practice) {
+            (Some(live), _) => live.run.scene(self.settings),
+            (_, Some(practice)) => practice.run.scene(self.settings),
+            (None, None) => SceneView {
                 yaw: Radians(0.0),
                 pitch: Radians(0.0),
                 vertical_fov: Radians(self.settings.vertical_fov_deg.to_radians()),
@@ -417,6 +552,10 @@ impl Trainer {
             });
         }
         let hud_time = hud_logic + hud_upload_time + hud_draw.elapsed();
+        if let Some(patch) = &mut gfx.optical_patch {
+            let size = [gfx.config.width, gfx.config.height];
+            allocations.renderer(|| patch.draw(&mut pass, size, Instant::now()));
+        }
         let commands = allocations.renderer(|| {
             drop(pass);
             encoder.finish()
@@ -517,10 +656,69 @@ impl Trainer {
         }
         if self.benchmark.is_none() && self.live.as_ref().is_some_and(Live::done) {
             self.end(control_reason::SCENARIO_COMPLETE, None);
+        } else if self
+            .practice
+            .as_ref()
+            .is_some_and(|p| p.run.sim.trial_state() == TrialState::Done)
+        {
+            self.stop_practice(events, None);
+        } else if action.toggle_fullscreen {
+            gfx.toggle_fullscreen();
         } else if action.start {
             self.start();
+        } else if action.practice {
+            self.start_practice(events);
         }
         Ok(())
+    }
+
+    fn start_practice(&mut self, events: &ActiveEventLoop) {
+        let Some(gfx) = &mut self.gfx else { return };
+        if !gfx.window.has_focus() || self.live.is_some() || self.practice.is_some() {
+            return;
+        }
+        let started = gfx
+            .window
+            .set_cursor_grab(CursorGrabMode::Locked)
+            .or_else(|_| gfx.window.set_cursor_grab(CursorGrabMode::Confined))
+            .map_err(io::Error::other)
+            .and_then(|()| Practice::new(self.settings));
+        match started {
+            Ok(practice) => {
+                self.practice = Some(practice);
+                events.listen_device_events(DeviceEvents::WhenFocused);
+                gfx.window.set_cursor_visible(false);
+                self.notice = None;
+            }
+            Err(error) => {
+                release(&gfx.window);
+                self.notice = Some((format!("Could not start practice. {error}"), true));
+            }
+        }
+        gfx.hud_dirty = true;
+    }
+
+    fn stop_practice(&mut self, events: &ActiveEventLoop, error: Option<String>) {
+        let Some(practice) = self.practice.take() else {
+            return;
+        };
+        events.listen_device_events(DeviceEvents::Never);
+        if let Some(gfx) = &mut self.gfx {
+            gfx.restore_pointer();
+        }
+        self.notice = Some(match error {
+            Some(error) => (error, true),
+            None => {
+                let score = practice.run.sim.attempts().last().and_then(|a| a.score());
+                (
+                    score.map_or_else(
+                        || "Practice ended".into(),
+                        |score| format!("Practice complete. Score {score}"),
+                    ),
+                    false,
+                )
+            }
+        });
     }
 
     fn start(&mut self) {
@@ -534,9 +732,14 @@ impl Trainer {
             .window
             .set_cursor_grab(CursorGrabMode::Locked)
             .or_else(|_| gfx.window.set_cursor_grab(CursorGrabMode::Confined));
-        let started = grab
-            .map_err(io::Error::other)
-            .and_then(|()| Live::start(device, self.settings, gfx.render_header()));
+        let started = grab.map_err(io::Error::other).and_then(|()| {
+            Live::start(
+                device,
+                self.settings,
+                gfx.render_header(),
+                self.experiment.clone(),
+            )
+        });
         match started {
             Ok(live) => {
                 gfx.window.set_cursor_visible(false);
@@ -560,17 +763,7 @@ impl Trainer {
         };
         live.seal_input();
         if let Some(gfx) = &mut self.gfx {
-            if let Some((device_id, position)) = gfx.trial_pointer.take() {
-                let _ = gfx.egui_state.on_window_event(
-                    &gfx.window,
-                    &WindowEvent::CursorMoved {
-                        device_id,
-                        position,
-                    },
-                );
-            }
-            release(&gfx.window);
-            gfx.hud_dirty = true;
+            gfx.restore_pointer();
         }
         let score = (reason == control_reason::SCENARIO_COMPLETE)
             .then(|| {
@@ -602,6 +795,10 @@ impl Trainer {
             }
             (Ok(path), Ok(()), detail) => {
                 let saved = path.is_some();
+                if saved && self.experiment.take().is_some() {
+                    self.capture_help =
+                        Some("This launch recorded its assigned experiment block.".into());
+                }
                 if let Some(path) = path {
                     println!("{}", path.display());
                 }
@@ -633,6 +830,7 @@ struct Graphics {
     mode: PresentMode,
     modes: Vec<PresentMode>,
     renderer: kf_render::Renderer,
+    optical_patch: Option<OpticalPatch>,
     egui: egui::Context,
     egui_state: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
@@ -651,7 +849,21 @@ struct HudPaint {
 }
 
 impl Graphics {
-    fn new(window: Arc<Window>, events: &ActiveEventLoop) -> io::Result<Self> {
+    fn restore_pointer(&mut self) {
+        if let Some((device_id, position)) = self.trial_pointer.take() {
+            let _ = self.egui_state.on_window_event(
+                &self.window,
+                &WindowEvent::CursorMoved {
+                    device_id,
+                    position,
+                },
+            );
+        }
+        release(&self.window);
+        self.hud_dirty = true;
+    }
+
+    fn new(window: Arc<Window>, events: &ActiveEventLoop, latency_patch: bool) -> io::Result<Self> {
         let mut desc = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             events.owned_display_handle(),
         ));
@@ -698,8 +910,9 @@ impl Graphics {
             &device,
             config.format,
             size,
-            FlickConfig::default().concurrent as usize,
+            kf_sim::flick::MAX_CONCURRENT as usize,
         );
+        let optical_patch = latency_patch.then(|| OpticalPatch::new(&device, config.format));
         let egui = egui::Context::default();
         style(&egui);
         let egui_renderer = egui_wgpu::Renderer::new(
@@ -729,6 +942,7 @@ impl Graphics {
             mode: PresentMode::Fifo,
             modes: features.present_modes,
             renderer,
+            optical_patch,
             egui,
             egui_state,
             egui_renderer,
@@ -817,6 +1031,18 @@ impl Graphics {
 
     fn size(&self) -> [u32; 2] {
         [self.config.width, self.config.height]
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        let fullscreen = self
+            .window
+            .fullscreen()
+            .is_none()
+            .then_some(Fullscreen::Borderless(None));
+        self.window.set_fullscreen(fullscreen);
+        self.next_redraw = None;
+        self.hud_dirty = true;
+        self.window.request_redraw();
     }
 
     fn resize(&mut self, size: [u32; 2]) {
@@ -933,9 +1159,13 @@ impl Graphics {
     }
 
     fn render_state(&self) -> Value {
-        json!({"surface_px": self.size(), "dpr": self.window.scale_factor(),
+        let mut state = json!({"surface_px": self.size(), "dpr": self.window.scale_factor(),
             "crosshair_offset_px": kf_render::crosshair_offset_px(self.size()),
-            "present_mode": mode_name(self.config.present_mode), "frame_cap_hz": null})
+            "present_mode": mode_name(self.config.present_mode), "frame_cap_hz": null});
+        if let Some(patch) = &self.optical_patch {
+            state["latency_patch"] = patch.metadata(self.size());
+        }
+        state
     }
 
     fn render_header(&self) -> Value {
@@ -990,12 +1220,18 @@ fn style(ctx: &egui::Context) {
 struct Hud<'a> {
     status: &'a str,
     captured: bool,
+    practicing: bool,
+    allow_practice: bool,
     hits: u64,
     shots: u64,
+    time_on_target: Option<f64>,
+    fixed_scenario: bool,
+    fixed_settings: bool,
     cpu_ms: Option<f64>,
     interval_ms: Option<f64>,
     present_modes: &'a [PresentMode],
     mode: PresentMode,
+    fullscreen: Option<bool>,
     settings: &'a mut Settings,
     capture_help: Option<&'a str>,
     notice: Option<&'a (String, bool)>,
@@ -1003,12 +1239,16 @@ struct Hud<'a> {
 
 struct HudAction {
     start: bool,
+    practice: bool,
+    toggle_fullscreen: bool,
     mode: PresentMode,
 }
 
 fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
     let mut action = HudAction {
         start: false,
+        practice: false,
+        toggle_fullscreen: false,
         mode: hud.mode,
     };
     let format_ms = |ms: Option<f64>| ms.map_or_else(|| "—".to_owned(), |ms| format!("{ms:.2} ms"));
@@ -1028,7 +1268,7 @@ fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
     painter.text(
         egui::pos2(left, top),
         Align2::LEFT_TOP,
-        "Static flick",
+        hud.settings.scenario.label(),
         egui::FontId::proportional(23.0),
         INK,
     );
@@ -1047,17 +1287,29 @@ fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
         MUTED,
     );
     if hud.captured {
+        let stats = if hud.settings.scenario.tracks() {
+            hud.time_on_target.map_or_else(
+                || "Time on target —".into(),
+                |ratio| format!("Time on target {:.1}%", ratio * 100.0),
+            )
+        } else {
+            format!("{} / {} hits", hud.hits, hud.shots)
+        };
         painter.text(
             egui::pos2(left, top + 54.0),
             Align2::LEFT_TOP,
-            format!("{} / {} hits", hud.hits, hud.shots),
+            stats,
             egui::FontId::proportional(14.0),
             INK,
         );
         painter.text(
             egui::pos2(left, rect.bottom() - 18.0),
             Align2::LEFT_BOTTOM,
-            "Esc ends recording",
+            if hud.practicing {
+                "Esc ends practice"
+            } else {
+                "Esc ends recording"
+            },
             egui::FontId::proportional(14.0),
             MUTED,
         );
@@ -1077,8 +1329,33 @@ fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
                         .num_columns(2)
                         .spacing([20.0, 8.0])
                         .show(ui, |ui| {
+                            if !hud.fixed_scenario {
+                                ui.label("Scenario");
+                                egui::ComboBox::from_id_salt("scenario")
+                                    .selected_text(hud.settings.scenario.label())
+                                    .show_ui(ui, |ui| {
+                                        let current = hud.settings.scenario.id();
+                                        let presets = std::iter::once(Scenario::StaticFlick(
+                                            FlickConfig::default(),
+                                        ))
+                                        .chain(Family::ALL.into_iter().map(Family::preset));
+                                        for preset in presets {
+                                            if ui
+                                                .selectable_label(
+                                                    current == preset.id(),
+                                                    preset.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                hud.settings.scenario = preset;
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                            }
                             ui.label("Sensitivity");
-                            ui.add(
+                            ui.add_enabled(
+                                !hud.fixed_settings,
                                 egui::DragValue::new(&mut hud.settings.sensitivity)
                                     .range(0.1..=5.0)
                                     .speed(0.01)
@@ -1087,7 +1364,8 @@ fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
                             );
                             ui.end_row();
                             ui.label("Vertical FOV");
-                            ui.add(
+                            ui.add_enabled(
+                                !hud.fixed_settings,
                                 egui::DragValue::new(&mut hud.settings.vertical_fov_deg)
                                     .range(25.0..=115.0)
                                     .speed(0.5)
@@ -1116,6 +1394,17 @@ fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
                                     }
                                 });
                             ui.end_row();
+                            if let Some(fullscreen) = hud.fullscreen {
+                                ui.label("Window");
+                                let label = if fullscreen {
+                                    "Exit fullscreen"
+                                } else {
+                                    "Enter fullscreen"
+                                };
+                                let button = egui::Button::new(label).shortcut_text("F11");
+                                action.toggle_fullscreen = ui.add(button).clicked();
+                                ui.end_row();
+                            }
                         });
                     ui.separator();
                     if let Some(help) = hud.capture_help {
@@ -1125,6 +1414,9 @@ fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
                             egui::Button::new(RichText::new("Start recording").color(BG).strong())
                                 .fill(MINT);
                         action.start = ui.add_sized([ui.available_width(), 31.0], button).clicked();
+                    }
+                    if hud.allow_practice {
+                        action.practice = ui.button("Practice with mouse").clicked();
                     }
                     if let Some((notice, error)) = hud.notice {
                         ui.label(

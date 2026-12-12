@@ -30,11 +30,7 @@ pub struct WebRenderer {
 impl WebRenderer {
     /// Tries the requested backend only. A fallback needs a fresh canvas,
     /// since the browser binds each canvas to one kind of context.
-    pub async fn init(
-        canvas: HtmlCanvasElement,
-        backend: String,
-        max_targets: u32,
-    ) -> Result<WebRenderer, JsValue> {
+    pub async fn init(canvas: HtmlCanvasElement, backend: String) -> Result<WebRenderer, JsValue> {
         let expected = match backend.as_str() {
             "webgpu" => Backend::BrowserWebGpu,
             "webgl2" => Backend::Gl,
@@ -98,7 +94,7 @@ impl WebRenderer {
             &device,
             config.format,
             [width, height],
-            max_targets as usize,
+            kf_sim::flick::MAX_CONCURRENT as usize,
         );
         if let Some(error) = validation.pop().await {
             return Err(js_error(error));

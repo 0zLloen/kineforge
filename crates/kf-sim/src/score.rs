@@ -48,6 +48,21 @@ pub struct Attempt {
     pub ttk_sum_ns: i64,
     /// Σ angular error over shots that had a reference target, in shot order.
     pub ang_err_sum_rad: f64,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_zero"))]
+    pub tracking_ticks: u64,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_zero"))]
+    pub tracking_on_target_ticks: u64,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) tracking: bool,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) score_scale: u32,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) weight_accuracy: bool,
+}
+
+#[cfg(feature = "serde")]
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl Attempt {
@@ -66,6 +81,11 @@ impl Attempt {
             shots_without_target: 0,
             ttk_sum_ns: 0,
             ang_err_sum_rad: 0.0,
+            tracking_ticks: 0,
+            tracking_on_target_ticks: 0,
+            tracking: false,
+            score_scale: 100,
+            weight_accuracy: true,
         }
     }
 
@@ -94,18 +114,34 @@ impl Attempt {
         (n > 0).then(|| self.ang_err_sum_rad / n as f64)
     }
 
-    /// `kf.flick.v1` score, only for complete attempts: 100 × kills/s ×
-    /// accuracy, as `⌊100 × kills × hits × 10⁹ / (shots × duration_ns)⌋` in
-    /// integers (0 when there were no shots or no time).
+    pub fn time_on_target(&self) -> Option<f64> {
+        (self.tracking_ticks > 0)
+            .then(|| self.tracking_on_target_ticks as f64 / self.tracking_ticks as f64)
+    }
+
+    /// Integer score for a complete attempt. Flick uses kills/s with optional
+    /// accuracy weighting. Tracking uses the fraction of ticks on target.
     pub fn score(&self) -> Option<u64> {
         if self.outcome != Some(Outcome::Complete) {
             return None;
         }
-        let den = u128::from(self.shots) * u128::try_from(self.duration_ns).unwrap_or(0);
+        let scale = u128::from(self.score_scale);
+        if self.tracking {
+            let num = scale * u128::from(self.tracking_on_target_ticks);
+            return Some(
+                num.checked_div(u128::from(self.tracking_ticks))
+                    .unwrap_or(0) as u64,
+            );
+        }
+        let mut num = scale * u128::from(self.kills) * 1_000_000_000;
+        let mut den = u128::try_from(self.duration_ns).unwrap_or(0);
+        if self.weight_accuracy {
+            num *= u128::from(self.hits);
+            den *= u128::from(self.shots);
+        }
         if den == 0 {
             return Some(0);
         }
-        let num = 100 * u128::from(self.kills) * u128::from(self.hits) * 1_000_000_000;
         Some(u64::try_from(num / den).unwrap_or(u64::MAX))
     }
 }

@@ -17,6 +17,14 @@ impl WebTrial {
         Trial::pointer_practice().map(WebTrial).map_err(error)
     }
 
+    pub fn for_scenario(id: &str, pointer: bool) -> Result<WebTrial, JsValue> {
+        let scenario =
+            kf_sim::Scenario::from_id(id).ok_or_else(|| error("unknown training scenario"))?;
+        Trial::with_scenario(scenario, pointer)
+            .map(WebTrial)
+            .map_err(error)
+    }
+
     pub fn preview(&mut self, renderer: &mut WebRenderer) -> Result<bool, JsValue> {
         renderer.draw(self.0.scene())
     }

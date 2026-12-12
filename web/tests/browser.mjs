@@ -63,6 +63,27 @@ function runCli(...args) {
   return execFileSync(cli, args, { encoding: 'utf8' }).trim();
 }
 
+function assertJsonClose(actual, expected, path = 'summary') {
+  if (typeof expected === 'number') {
+    const tolerance = 1e-12 * Math.max(1, Math.abs(expected));
+    assert.ok(Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
+      `${path}: expected ${expected}, got ${actual}`);
+  } else if (Array.isArray(expected)) {
+    assert.ok(Array.isArray(actual), `${path} must be an array`);
+    assert.equal(actual.length, expected.length, path);
+    expected.forEach((value, index) => assertJsonClose(actual[index], value, `${path}[${index}]`));
+  } else if (expected !== null && typeof expected === 'object') {
+    assert.ok(actual !== null && typeof actual === 'object' && !Array.isArray(actual),
+      `${path} must be an object`);
+    assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), path);
+    for (const [key, value] of Object.entries(expected)) {
+      assertJsonClose(actual[key], value, `${path}.${key}`);
+    }
+  } else {
+    assert.equal(actual, expected, path);
+  }
+}
+
 async function verifyExport(archive, scratch, endReason, opfsHash) {
   const directory = runCli('unpack', archive, `${scratch}/native`);
   const log = join(directory, 'raw.kflog');
@@ -89,11 +110,39 @@ async function verifyExport(archive, scratch, endReason, opfsHash) {
   assert.ok(replay.frames >= 30, `only ${replay.frames} frames were recorded`);
   assert.ok(replay.compared.sim_shot > 0, 'script produced no shots');
   assert.ok(inspection.session_end.raf_hz_measured > 0, 'recording lacks measured rAF cadence');
+  const analysis = JSON.parse(runCli('analyze', log));
+  assert.equal(analysis.session_identity_sha256, opfsHash);
+  assert.equal(analysis.summary.shots, replay.compared.sim_shot);
+  assert.equal(analysis.trajectory_status, 'verified_replay');
+  assert.ok(analysis.summary.shots_with_trajectory > 0);
+  const { fitts_throughput: fitts, directional_bias: bias } = analysis.summary;
+  assert.ok(fitts.samples >= 3, 'script produced too few Fitts samples');
+  assert.ok(Number.isFinite(fitts.bits_per_second) && fitts.bits_per_second > 0,
+    'script produced no finite positive Fitts throughput');
+  assert.ok(fitts.effective_width_rad > 0 && fitts.mean_movement_time_ns > 0);
+  assert.equal(bias.length, 8);
+  let intervalCount = 0;
+  for (const sector of bias) {
+    for (const axis of ['along', 'across']) {
+      const interval = sector[`${axis}_ci95_rad`];
+      if (sector.samples < 2) {
+        assert.equal(interval, null);
+        continue;
+      }
+      const mean = sector[`mean_${axis}_rad`];
+      assert.ok(Array.isArray(interval) && interval.length === 2, `${sector.direction} ${axis} CI is missing`);
+      assert.ok(interval.every(Number.isFinite) && interval[0] <= mean && mean <= interval[1],
+        `${sector.direction} ${axis} CI does not contain its mean`);
+      intervalCount++;
+    }
+  }
+  assert.ok(intervalCount > 0, 'script produced no directional bias confidence interval');
   return {
     frames: replay.frames,
     shots: replay.compared.sim_shot,
     stateHash: replay.state_hash,
     rafHz: inspection.session_end.raf_hz_measured,
+    analytics: analysis.summary,
   };
 }
 
@@ -152,9 +201,13 @@ async function smoke(profile, origin, scratch) {
     }
     await page.locator('#start-session').click();
     await recordState(page, 'recording');
-    await page.waitForTimeout(1400); // Full live scripted frames including shots.
+    // Let more shots finish than there are direction sectors so the report
+    // exercises repeated observations as well as export and replay.
+    await page.waitForFunction(() => Number(document.querySelector('#shots')?.textContent?.split('/')[1]) >= 10);
     await page.locator('#stop-session').click();
     await recordState(page, 'complete');
+    await page.locator('#analyze-session').click();
+    await page.locator('#flick-analysis').waitFor();
     const opfsHash = await readOpfsHash(page);
     const archive = await save(page, scratch, name);
     const exported = await verifyExport(archive, scratch, 'completed', opfsHash);
@@ -176,7 +229,27 @@ async function smoke(profile, origin, scratch) {
     await reader.waitForFunction(
       () => document.querySelector('#import-result')?.dataset.state === 'complete',
     );
+    await reader.locator('#flick-analysis').waitFor();
+    const derived = await reader.evaluate(async () => {
+      const entry = document.querySelector('script[type="module"]').src;
+      const bindings = await import(new URL('./pkg/kf_web.js', entry));
+      const bytes = await document.querySelector('#import-session').files[0].arrayBuffer();
+      return JSON.parse(bindings.inspect_session(new Uint8Array(bytes))).static_flick;
+    });
+    assert.equal(derived.session_identity_sha256, opfsHash);
+    assert.equal(derived.trajectory_status, 'verified_replay');
+    assertJsonClose(derived.summary, exported.analytics);
     assert.match(await reader.locator('#import-result').textContent(), /bit-identical replay/);
+    assert.ok(await reader.getByText('Fitts throughput', { exact: true }).isVisible());
+    const fitts = exported.analytics.fitts_throughput;
+    const formatted = `${fitts.bits_per_second.toFixed(2)} bits/s (${fitts.samples} shots)`;
+    assert.ok(await reader.getByText(formatted, { exact: true }).isVisible());
+    await reader.setViewportSize({ width: 390, height: 844 });
+    const bias = reader.locator('#directional-bias');
+    await bias.locator('summary').click();
+    assert.equal(await bias.locator('tbody tr:visible').count(), 8);
+    assert.ok(await bias.locator('tbody td small:visible').count() > 0);
+    assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     console.log(JSON.stringify({ name, browser: browser.version(), ...timing, hashes, ...exported }));
     await context.close();
   } finally {
@@ -295,6 +368,134 @@ async function pointerPractice(origin) {
   }
 }
 
+async function fullscreenLayout(origin) {
+  const browser = await launch('chromium', 'webgl2');
+  try {
+    const { context, page } = await createContext(browser);
+    await ready(page, origin, 'webgl2');
+    const normal = await page.locator('#arena').boundingBox();
+    assert.ok(normal.width > 1200, 'desktop arena should use the available width');
+    await page.locator('#start-session').click();
+    await recordState(page, 'recording');
+    const toggle = page.locator('#toggle-fullscreen');
+    await toggle.click();
+    await page.waitForFunction(() => document.fullscreenElement?.id === 'training');
+    assert.equal(await toggle.textContent(), 'Exit fullscreen');
+    assert.equal(await page.locator('#shots').isVisible(), true);
+    assert.equal(await page.locator('#stop-session').isEnabled(), true);
+    await toggle.click();
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await recordState(page, 'recording');
+    await page.locator('#stop-session').click();
+    await recordState(page, 'complete');
+    await context.close();
+
+    const embedded = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await embedded.addInitScript(() => {
+      Element.prototype.requestFullscreen = () => Promise.reject(new Error('Fullscreen disallowed'));
+    });
+    const narrow = await embedded.newPage();
+    await ready(narrow, origin, 'webgl2');
+    const mobile = await narrow.locator('#arena').boundingBox();
+    assert.ok(mobile.height >= 280, 'mobile arena should have a usable height');
+    await narrow.locator('#toggle-fullscreen').click();
+    await narrow.locator('#training.training-expanded').waitFor();
+    assert.equal(await narrow.locator('#trainer-panels').evaluate(panel => panel.inert), true);
+    await narrow.locator('#toggle-fullscreen').press('Escape');
+    await narrow.locator('#training.training-expanded').waitFor({ state: 'detached' });
+    assert.equal(await narrow.locator('#trainer-panels').evaluate(panel => panel.inert), false);
+    await narrow.locator('#start-session').click();
+    await recordState(narrow, 'recording');
+    await narrow.locator('#stop-session').click();
+    await recordState(narrow, 'complete');
+    await narrow.locator('#analyze-session').click();
+    await narrow.locator('#flick-analysis').waitFor();
+    assert.ok(await narrow.locator('#saved-sessions').evaluate(menu =>
+      menu.getBoundingClientRect().right <= menu.closest('.panel').getBoundingClientRect().right));
+    assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    console.log(JSON.stringify({ name: 'fullscreen', width: normal.width, mobileHeight: mobile.height, embeddedFallback: true }));
+  } finally {
+    await browser.close();
+  }
+}
+
+async function tracking(origin, scratch) {
+  for (const [engine, backend, id] of [
+    ['chromium', 'webgpu', 'tracking.smooth'],
+    ['firefox', 'webgl2', 'tracking.reactive'],
+  ]) {
+    const browser = await launch(engine, backend);
+    try {
+      const { context, page } = await createContext(browser);
+      const status = await ready(page, origin, backend);
+      assert.equal(status.backend, backend, status.error);
+      await page.locator('#scenario').selectOption(id);
+      assert.ok(await page.locator('#tracking-hud').isVisible());
+      await page.locator('#start-session').click();
+      await recordState(page, 'recording');
+      await page.waitForFunction(() => document.querySelector('#tracking-time').textContent !== '—');
+      await delay(2400);
+      await page.locator('#stop-session').click();
+      await recordState(page, 'complete');
+      await page.locator('#analyze-session').click();
+      await page.locator('#tracking-analysis').waitFor();
+      const archive = await save(page, scratch, id);
+      const directory = runCli('unpack', archive, `${scratch}/native`);
+      const native = JSON.parse(runCli('analyze', directory));
+      assert.ok(native.summary.samples > 1000);
+      assert.ok(native.summary.time_on_target > 0);
+      assert.ok(native.summary.lag_ns >= 60e6 && native.summary.lag_ns <= 120e6, 'expected the scripted delay');
+      assert.ok(native.summary.lag_correlation > 0.9);
+      const reader = await context.newPage({ viewport: { width: 390, height: 844 } });
+      await ready(reader, origin, backend);
+      await reader.locator('#import-session').setInputFiles(archive);
+      await reader.locator('#import-result[data-state=complete]').waitFor();
+      assert.match(await reader.locator('#import-result').textContent(), /bit-identical replay/);
+      await reader.locator('#tracking-analysis').waitFor();
+      const report = await reader.evaluate(async () => {
+        const entry = document.querySelector('script[type="module"]').src;
+        const bindings = await import(new URL('./pkg/kf_web.js', entry));
+        const bytes = await document.querySelector('#import-session').files[0].arrayBuffer();
+        return JSON.parse(bindings.inspect_session(new Uint8Array(bytes))).tracking;
+      });
+      assertJsonClose(report, native, 'tracking');
+      assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      console.log(JSON.stringify({ engine, backend, id, summary: report.summary }));
+      await context.close();
+    } finally {
+      await browser.close();
+    }
+  }
+}
+
+async function scenarioRendering(origin) {
+  const browser = await launch('chromium', 'webgl2');
+  try {
+    const { context, page } = await createContext(browser);
+    const status = await ready(page, origin, 'webgl2');
+    assert.equal(status.backend, 'webgl2', status.error);
+    const scenario = page.locator('#scenario');
+    const ids = await scenario.locator('option').evaluateAll(options => options.map(option => option.value));
+    assert.equal(ids.length, 8);
+    for (const id of ids) {
+      await scenario.selectOption(id);
+      await page.locator('#start-session').click();
+      await recordState(page, 'recording');
+      await page.waitForFunction(tracks => tracks
+        ? document.querySelector('#tracking-time').textContent !== '—'
+        : Number(document.querySelector('#shots').textContent.split('/')[1]) > 0,
+      id.startsWith('tracking.'));
+      await page.locator('#stop-session').click();
+      await recordState(page, 'complete');
+      assert.equal(await page.locator('#render-status').getAttribute('data-backend'), 'webgl2', id);
+    }
+    console.log(JSON.stringify({ name: 'scenarios', ids }));
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function size() {
   const { backend, raw_bytes, brotli_bytes, gzip_bytes, files } = JSON.parse(
     await readFile(join(dist, 'build-info.json'), 'utf8'),
@@ -375,6 +576,9 @@ if (mode === 'size') {
       if (requested.length === 0 || requested.includes('quota')) await quota(server.origin, scratch);
       if (requested.length === 0 || requested.includes('degradation')) await degradation(server.origin);
       if (requested.length === 0 || requested.includes('pointer-practice')) await pointerPractice(server.origin);
+      if (requested.length === 0 || requested.includes('fullscreen')) await fullscreenLayout(server.origin);
+      if (requested.length === 0 || requested.includes('scenarios')) await scenarioRendering(server.origin);
+      if (requested.length === 0 || requested.includes('tracking')) await tracking(server.origin, scratch);
     } else {
       await benchmark(server.origin);
     }

@@ -1,13 +1,19 @@
-import init, { WebRenderer, WebTrial, inspect_session, pack_session, travel_cm } from "./pkg/kf_web.js";
+import init, {
+  WebRenderer, WebTrial, inspect_session, pack_session, travel_cm,
+  odd_encode_request, odd_decode_response, odd_validate_profile,
+} from "./pkg/kf_web.js";
 import {
   exportRecording, listRecordings, missingRecordings, openRecording, probeRecording,
   readRecording, requestPersistence,
 } from "./storage.js";
 import { registerOffline } from "./offline.js";
 import { PointerPractice, requestPracticeLock } from "./pointer.js";
+import { connectOdd } from "./odd.js";
 
 const $ = (id) => document.getElementById(id);
+const training = $("training");
 const arena = $("arena");
+const scenario = $("scenario");
 const opts = new URLSearchParams(location.search);
 const testing = opts.get("test") === "1";
 const gpuChoice = opts.get("backend");
@@ -30,6 +36,11 @@ let lastHudAt = -Infinity;
 let clockResolutionNs = 100_000;
 let preferUnadjusted = true;
 let relockAfter = 0;
+let inspectionId = 0;
+let oddDevice = null;
+let oddBusy = false;
+const oddBindings = { odd_encode_request, odd_decode_response, odd_validate_profile };
+const formatPercent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const chromeRelockDelayMs = /Chrome\//.test(navigator.userAgent) ? 1250 : 0;
 
 function recordStatus(state, message) {
@@ -48,17 +59,113 @@ function renderStatus(backend, message, overlay = "") {
 }
 
 function updateControls() {
-  $("start-session").disabled = !renderer || starting || Boolean(run) || !storageChecked;
-  $("practice-pointer").disabled = !renderer || starting || Boolean(run) || !canLockPointer() || performance.now() < relockAfter;
+  $("start-session").disabled = !renderer || starting || Boolean(run) || oddBusy || !storageChecked;
+  $("practice-pointer").disabled = !renderer || starting || Boolean(run) || oddBusy || !canLockPointer() || performance.now() < relockAfter;
   $("stop-session").disabled = !run || run.stopping;
+  scenario.disabled = !renderer || starting || Boolean(run);
   $("retry-render").hidden = Boolean(renderer) || !ready || Boolean(run);
-  $("export-session").disabled = !ready || !$("saved-sessions").value || Boolean(run);
-  $("saved-sessions").disabled = !$("saved-sessions").value || Boolean(run);
+  const hasSavedSession = Boolean($("saved-sessions").value) && !run;
+  $("export-session").disabled = !ready || !hasSavedSession;
+  $("analyze-session").disabled = !ready || !hasSavedSession;
+  $("saved-sessions").disabled = !hasSavedSession;
   $("persist-storage").disabled = !recordingAvailable;
   $("import-session").disabled = !ready;
+  const canUseOdd = ready && Boolean(navigator.hid) && !run && !starting && !oddBusy;
+  $("odd-connect").disabled = !canUseOdd || Boolean(oddDevice);
+  $("odd-disconnect").disabled = !canUseOdd || !oddDevice;
+  $("odd-read").disabled = !canUseOdd || !oddDevice;
+  $("odd-file").disabled = !canUseOdd || !oddDevice;
+  $("odd-apply").disabled = !canUseOdd || !oddDevice || $("odd-file").files.length === 0;
   if (renderer && ready && storageChecked && !performance.getEntriesByName("kf-first-interactive").length) {
     performance.mark("kf-first-interactive");
   }
+}
+
+async function oddOperation(operation) {
+  if (oddBusy || starting || run) return;
+  oddBusy = true;
+  updateControls();
+  try {
+    $("odd-status").textContent = await operation();
+  } catch (error) {
+    $("odd-status").textContent = error.message || String(error);
+  } finally {
+    oddBusy = false;
+    updateControls();
+  }
+}
+
+$("odd-status").textContent = navigator.hid ? "Choose a compatible device to start." : "WebHID is unavailable in this browser.";
+navigator.hid?.addEventListener("disconnect", (event) => {
+  if (!oddDevice?.matchesDevice(event.device)) return;
+  oddDevice = null;
+  $("odd-file").value = "";
+  $("odd-status").textContent = "Device disconnected.";
+  updateControls();
+});
+$("odd-connect").addEventListener("click", () => void oddOperation(async () => {
+  oddDevice = await connectOdd(navigator.hid, oddBindings);
+  return oddDevice ? "Connected to compatible ODD firmware." : "No device selected.";
+}));
+$("odd-disconnect").addEventListener("click", () => void oddOperation(async () => {
+  const device = oddDevice;
+  oddDevice = null;
+  $("odd-file").value = "";
+  await device?.close();
+  return "Device disconnected.";
+}));
+$("odd-read").addEventListener("click", () => void oddOperation(async () => {
+  const bytes = await oddDevice.readProfile();
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "odd-profile.bin";
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return "Active profile downloaded.";
+}));
+$("odd-file").addEventListener("change", updateControls);
+$("odd-apply").addEventListener("click", () => void oddOperation(async () => {
+  const file = $("odd-file").files[0];
+  if (!file || file.size !== 28) throw new Error("Choose a 28-byte ODD profile.");
+  await oddDevice.uploadVolatile(new Uint8Array(await file.arrayBuffer()));
+  return "Volatile profile applied and verified on readback.";
+}));
+
+function fullscreenAvailable() {
+  return document.fullscreenEnabled && typeof training.requestFullscreen === "function";
+}
+
+function updateFullscreenControl() {
+  const control = $("toggle-fullscreen");
+  control.textContent = document.fullscreenElement === training ? "Exit fullscreen"
+    : training.classList.contains("training-expanded") ? "Return to page"
+    : fullscreenAvailable() ? "Fullscreen" : "Expand arena";
+}
+
+function expandArena(expanded) {
+  training.classList.toggle("training-expanded", expanded);
+  document.body.classList.toggle("training-expanded", expanded);
+  $("trainer-panels").inert = expanded;
+  updateFullscreenControl();
+}
+
+async function toggleFullscreen() {
+  if (document.fullscreenElement === training) {
+    try { await document.exitFullscreen(); } catch { updateFullscreenControl(); }
+    return;
+  }
+  if (training.classList.contains("training-expanded")) {
+    expandArena(false);
+    return;
+  }
+  if (fullscreenAvailable()) {
+    try {
+      await training.requestFullscreen({ navigationUI: "hide" });
+      return;
+    } catch { /* Embedded browsers can refuse a fullscreen request. */ }
+  }
+  expandArena(true);
 }
 
 function newCanvas() {
@@ -89,14 +196,15 @@ async function initGraphics() {
     renderStatus("pending", `Checking ${backend === "webgpu" ? "WebGPU" : "WebGL2"}`, "Connecting to the graphics device…");
     let candidate;
     try {
-      candidate = await WebRenderer.init(newCanvas(), backend, 1);
+      candidate = await WebRenderer.init(newCanvas(), backend);
       renderer = candidate;
-      preview ??= new WebTrial();
+      preview ??= WebTrial.for_scenario(scenario.value, false);
       resize();
       if (!preview.preview(renderer)) throw new Error("GPU canvas failed to draw");
       const description = backend === "webgpu" ? "WebGPU" : "WebGL2 fallback";
       const extra = candidate.adapter_name();
-      renderStatus(backend, `${description}${extra ? ` · ${extra}` : ""}`);
+      renderStatus(backend, description);
+      if (extra) $("gpu-capability").textContent = `${description} · ${extra}`;
       updateControls();
       scheduleFrame();
       return;
@@ -194,6 +302,7 @@ function showScore(current) {
   const stats = JSON.parse(current.trial.score());
   $("shots").textContent = `${stats.hits} / ${stats.shots}`;
   $("score").textContent = stats.score ?? "—";
+  $("tracking-time").textContent = stats.time_on_target == null ? "—" : formatPercent.format(stats.time_on_target);
 }
 
 async function startSession() {
@@ -202,7 +311,7 @@ async function startSession() {
   starting = true;
   updateControls();
   try {
-    let trial = new WebTrial();
+    let trial = WebTrial.for_scenario(scenario.value, false);
     let storage = null;
     const id = crypto.randomUUID();
     const epoch = performance.now();
@@ -214,7 +323,7 @@ async function startSession() {
         latestId = id;
       } catch (error) {
         trial.free();
-        trial = new WebTrial();
+        trial = WebTrial.for_scenario(scenario.value, false);
         recordStatus("unavailable", `Recording unavailable. Practice is active. ${error.message}`);
       }
     }
@@ -251,7 +360,7 @@ async function startPointerPractice() {
       return;
     }
     let trial;
-    try { trial = WebTrial.pointer_practice(); }
+    try { trial = WebTrial.for_scenario(scenario.value, true); }
     catch (error) { document.exitPointerLock(); throw error; }
     const pointer = new PointerPractice(target, (message) => {
       $("pointer-capability").textContent = message;
@@ -391,33 +500,151 @@ async function exportSelected() {
   }
 }
 
-async function inspectSelected() {
-  const file = $("import-session").files[0];
-  if (!file) return;
+function showStats(element, stats) {
+  element.replaceChildren(...stats.flatMap(([label, value]) => {
+    const term = document.createElement("dt");
+    const definition = document.createElement("dd");
+    term.textContent = label;
+    definition.textContent = value;
+    return [term, definition];
+  }));
+}
+
+const degrees = (radians) => radians == null ? "—" : `${(radians * 180 / Math.PI).toFixed(3)}°`;
+
+function showFlickAnalysis(summary) {
+  const section = $("flick-analysis");
+  section.hidden = !summary;
+  if (!summary) return;
+  $("trajectory-clock").hidden = !summary.shots_with_trajectory;
+  const stats = [
+    ["Hits / shots", `${summary.hits} / ${summary.shots}`],
+    ["Accuracy", summary.accuracy == null ? "—" : formatPercent.format(summary.accuracy)],
+    ["Mean angle to target", degrees(summary.mean_angular_error_rad)],
+    ["Mean along-axis error", degrees(summary.mean_endpoint_along_rad)],
+    ["Mean across-axis error", degrees(summary.mean_endpoint_across_rad)],
+    ["Shot paths measured", `${summary.shots_with_trajectory} / ${summary.shots}`],
+  ];
+  if (summary.shots_with_trajectory > 0) {
+    const time = (ns) => `${(ns / 1e6).toFixed(1)} ms`;
+    stats.push(
+      ["Mean spawn to onset", time(summary.mean_spawn_to_onset_ns)],
+      ["Mean onset to shot", time(summary.mean_movement_time_ns)],
+      ["Mean peak overshoot", degrees(summary.mean_peak_overshoot_rad)],
+      ["Mean corrective bursts", summary.mean_corrective_bursts.toFixed(1)],
+    );
+  }
+  const fitts = summary.fitts_throughput;
+  const usable = `${fitts.samples} ${fitts.samples === 1 ? "shot" : "shots"}`;
+  stats.push(["Fitts throughput", fitts.bits_per_second == null
+    ? `— (${usable})` : `${fitts.bits_per_second.toFixed(2)} bits/s (${usable})`]);
+  showStats($("flick-metrics"), stats);
+  $("directional-bias").querySelector("tbody").replaceChildren(...summary.directional_bias.map((sector) => {
+    const row = document.createElement("tr");
+    const direction = document.createElement("th");
+    direction.scope = "row";
+    direction.textContent = sector.direction.replace("_", " ");
+    row.append(direction);
+    row.insertCell().textContent = sector.samples;
+    for (const [mean, interval] of [
+      [sector.mean_along_rad, sector.along_ci95_rad],
+      [sector.mean_across_rad, sector.across_ci95_rad],
+    ]) {
+      const cell = row.insertCell();
+      cell.textContent = degrees(mean);
+      if (interval) {
+        const bounds = document.createElement("small");
+        bounds.textContent = `${degrees(interval[0])} to ${degrees(interval[1])}`;
+        cell.append(bounds);
+      }
+    }
+    return row;
+  }));
+}
+
+function showTrackingAnalysis(summary) {
+  $("tracking-analysis").hidden = !summary;
+  if (!summary) return;
+  showStats($("tracking-metrics"), [
+    ["Tracking samples", summary.samples],
+    ["RMS aim error", degrees(summary.rms_error_rad)],
+    ["Time on target", summary.time_on_target == null ? "—" : formatPercent.format(summary.time_on_target)],
+    ["Tracking lag", summary.lag_ns == null ? "—" : `${(summary.lag_ns / 1e6).toFixed(0)} ms`],
+    ["Lag correlation", summary.lag_correlation == null ? "—" : summary.lag_correlation.toFixed(3)],
+  ]);
+}
+
+async function inspectSession(source) {
+  const request = ++inspectionId;
   const result = $("import-result");
   result.dataset.state = "reading";
   result.textContent = "Reading session…";
+  showFlickAnalysis(null);
+  showTrackingAnalysis(null);
   try {
+    const file = await source;
     if (file.size > fileLimit) throw new Error("Pick a session of 64 MiB or less.");
-    const inspection = JSON.parse(inspect_session(new Uint8Array(await file.arrayBuffer())));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (request !== inspectionId) return;
+    const inspection = JSON.parse(inspect_session(bytes));
     const replay = inspection.replay;
     const shots = inspection.counts.sim_shot ?? 0;
     result.dataset.state = "complete";
-    result.textContent = replay?.identical ? `Valid session · ${replay.frames} frames · ${shots} shots · bit-identical replay`
+    const activity = inspection.tracking?.summary ? `${inspection.tracking.summary.samples} tracking samples` : `${shots} shots`;
+    result.textContent = replay?.identical ? `Valid session · ${replay.frames} frames · ${activity} · bit-identical replay`
       : replay ? `Valid session · ${shots} shots · replay differs${replay.error ? ` (${replay.error})` : ""}`
       : `Valid session · ${shots} shots`;
+    const analysisError = inspection.static_flick?.error ?? inspection.tracking?.error;
+    if (analysisError) result.textContent += ` · Analysis unavailable (${analysisError})`;
+    showFlickAnalysis(inspection.static_flick?.summary);
+    showTrackingAnalysis(inspection.tracking?.summary);
   } catch (error) {
+    if (request !== inspectionId) return;
     result.dataset.state = "invalid";
-    result.textContent = `Unable to inspect this file. ${error.message}`;
+    result.textContent = `Unable to inspect the session. ${error.message}`;
   }
 }
+
+scenario.addEventListener("change", () => {
+  $("scenario-heading").textContent = scenario.selectedOptions[0].textContent;
+  const tracks = scenario.value.startsWith("tracking.");
+  $("flick-hud").hidden = tracks;
+  $("tracking-hud").hidden = !tracks;
+  $("shots").textContent = "0 / 0";
+  $("score").textContent = "—";
+  $("tracking-time").textContent = "—";
+  if (!renderer) return;
+  const selected = WebTrial.for_scenario(scenario.value, false);
+  preview?.free();
+  preview = selected;
+  try { preview.preview(renderer); } catch (error) { void graphicsLost(error.message); }
+});
 
 $("start-session").addEventListener("click", startSession);
 $("practice-pointer").addEventListener("click", startPointerPractice);
 $("stop-session").addEventListener("click", () => stopSession());
 $("retry-render").addEventListener("click", initGraphics);
+$("toggle-fullscreen").addEventListener("click", toggleFullscreen);
+document.addEventListener("fullscreenchange", updateFullscreenControl);
+training.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && training.classList.contains("training-expanded")
+      && !document.pointerLockElement && !run?.pointer) {
+    event.preventDefault();
+    expandArena(false);
+    $("toggle-fullscreen").focus();
+  }
+});
+updateFullscreenControl();
+$("toggle-fullscreen").disabled = false;
 $("export-session").addEventListener("click", exportSelected);
-$("import-session").addEventListener("change", inspectSelected);
+$("analyze-session").addEventListener("click", () => {
+  const id = $("saved-sessions").value;
+  if (id) void inspectSession(readRecording(id));
+});
+$("import-session").addEventListener("change", () => {
+  const file = $("import-session").files[0];
+  if (file) void inspectSession(file);
+});
 $("persist-storage").addEventListener("click", async () => {
   const persisted = await requestPersistence();
   const current = $("record-status").dataset.state;

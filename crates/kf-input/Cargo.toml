@@ -7,8 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 # Not `workspace = true`: OS APIs need FFI. Unsafe is denied here and allowed
-# only in the three modules that call them (windows.rs, macos.rs, one ioctl in
-# linux/evdev.rs). kf-dirgain-oracle (C FFI) is the only other such crate.
+# only in the OS boundary modules (windows.rs, macos.rs, linux/evdev.rs,
+# and the optional odd/linux.rs). kf-dirgain-oracle uses separate C FFI.
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
@@ -24,6 +24,12 @@ kf-core = { path = "../kf-core", features = ["serde"] }
 kf-telemetry = { path = "../kf-telemetry" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+odd-hid = ["dep:kf-dirgain"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+kf-dirgain = { path = "../kf-dirgain", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "time"] }

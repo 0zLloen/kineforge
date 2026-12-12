@@ -106,7 +106,8 @@ sessions/<session-id>/
   derived/
     input_motion.parquet  input_events.parquet  frames.parquet  frame_timing.parquet  drains.parquet
     sim_camera.parquet    sim_targets.parquet   sim_shots.parquet  sim_control.parquet  annotations.parquet
-    app_results.parquet   clock_sync.parquet    (trials.parquet  metrics.parquet: computed tables, M9)
+    app_results.parquet   clock_sync.parquet
+    trials.parquet  metrics.parquet  flicks.parquet  fitts.parquet  directional_bias.parquet  tracking_error.parquet
 analyses/<analysis-id>/      # cross-session artifacts (§8.1)
   manifest.json  *.parquet  [profile.odd.bin  profile.odd.json]  report.md
 export: <id>.kfz             # ZIP, members STORED, flat names (§12.1): raw.kflog, manifest.json, <table>.parquet, FORMAT.md (text)
@@ -308,6 +309,18 @@ Notes: `kf-cli capture record` sessions have no `simulation`; their `platform` a
 ## 8. Derived data
 
 Each Parquet table carries key-value metadata: `kineforge.format_version`, `session_identity_sha256`, `algorithm`, `algorithm_version`, `params` (JSON), `evidence_class`. Tables that re-encode raw records keep the raw evidence class (`input_motion` and `input_events` can mix sources, so theirs is a JSON object mapping each source id with rows to its declared class, `null` if undeclared, e.g. `{"0":"observed"}`); computed tables (`trials`, `metrics`, `flicks`, `tracking_error`, `directional_bias`, `fitts`, `scores`) are `derived`. Recomputing from the same raw log and algorithm version gives identical values (bit-exact for scoring kernels; declared tolerance for floating-point analysis kernels).
+
+`kf-cli export <session-dir>` writes the supported computed tables beside
+the re-encoded records. `metrics` has one row per named session metric with
+its unit and separate nullable columns for `f64`, unsigned counts and signed
+integers. `trials` has one row per attempt when replay verifies the simulation.
+`flicks` has one row per shot, `fitts` has the session's throughput estimate
+and coverage, and `directional_bias` has one row per direction with signed
+means and individual confidence bounds. `tracking_error` has the session's
+angular RMS error, time-on-target ratio, estimated signed lag and the
+correlation and sample interval used to estimate lag. Missing measurements
+are Parquet nulls.
+`kf-cli pack` includes the tables present in the session directory.
 
 ### 8.1 Analysis artifacts (cross-session)
 

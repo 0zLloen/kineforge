@@ -109,8 +109,13 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn start(device: u16, settings: Settings, render: Value) -> io::Result<Self> {
-        Self::start_capture(backend(device)?, data_root()?, settings, render)
+    pub fn start(
+        device: u16,
+        settings: Settings,
+        render: Value,
+        experiment: Option<kf_sim::experiment::ExperimentLink>,
+    ) -> io::Result<Self> {
+        Self::start_capture(backend(device)?, data_root()?, settings, render, experiment)
     }
 
     pub fn start_benchmark(root: PathBuf, settings: Settings, render: Value) -> io::Result<Self> {
@@ -119,6 +124,7 @@ impl Live {
             root,
             settings,
             render,
+            None,
         )
     }
 
@@ -127,6 +133,7 @@ impl Live {
         root: PathBuf,
         settings: Settings,
         render: Value,
+        experiment: Option<kf_sim::experiment::ExperimentLink>,
     ) -> io::Result<Self> {
         let info = backend.info();
         let expected = (info.level, info.units, info.value_scale);
@@ -179,6 +186,7 @@ impl Live {
                         domains,
                         render,
                         expected,
+                        experiment,
                     }),
                     pending: Vec::new(),
                     recording: None,
@@ -392,6 +400,7 @@ struct Startup {
     domains: Vec<ClockDomain>,
     render: Value,
     expected: (InputLevel, Units, ValueScale),
+    experiment: Option<kf_sim::experiment::ExperimentLink>,
 }
 
 struct Worker {
@@ -507,6 +516,7 @@ impl Worker {
                 startup.settings,
                 startup.domains,
                 Some(startup.render),
+                startup.experiment,
             )?;
             for pending in self.pending.drain(..) {
                 recording.push(pending)?;
@@ -595,6 +605,7 @@ mod tests {
                 settings,
                 domains: vec![session_domain()],
                 render: Value::Null,
+                experiment: None,
                 expected: (
                     InputLevel::OsUnaccelerated,
                     Units::OsUnits,

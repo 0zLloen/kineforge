@@ -16,6 +16,8 @@ use kf_telemetry::{FlushPolicy, Kind, Record, Recorder};
 use serde_json::{Value, json};
 
 const SHOT_INTERVAL_NS: i64 = 250_000_000;
+const APPROACH_LEAD_NS: i64 = 75_000_000;
+const PURSUIT_DELAY_NS: i64 = 80_000_000;
 const MAX_POINTER_EVENTS: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,7 @@ pub(crate) struct Trial {
     frame: u64,
     seq: u32,
     next_shot: Nanos,
+    approached_target: Option<u32>,
     now: Nanos,
     interruptions: u64,
     preview: SceneTarget,
@@ -49,11 +52,23 @@ impl Trial {
     }
 
     fn with_input(input: InputMode) -> Result<Self, String> {
+        Self::with_scenario(
+            Scenario::StaticFlick(kf_sim::FlickConfig::default()),
+            input == InputMode::Pointer,
+        )
+    }
+
+    pub(crate) fn with_scenario(scenario: Scenario, pointer: bool) -> Result<Self, String> {
+        let input = if pointer {
+            InputMode::Pointer
+        } else {
+            InputMode::Scripted
+        };
         let value_scale = match input {
             InputMode::Scripted => ValueScale::X1,
             InputMode::Pointer => ValueScale::X1024,
         };
-        let config = SimConfig::new(
+        let mut config = SimConfig::new(
             LinearSensitivity {
                 yaw_rad_per_unit: flick::DEFAULT_RAD_PER_COUNT,
                 pitch_rad_per_unit: flick::DEFAULT_RAD_PER_COUNT,
@@ -64,7 +79,8 @@ impl Trial {
             value_scale,
             flick::DEFAULT_SEED,
         );
-        let Scenario::StaticFlick(flick) = config.scenario;
+        config.scenario = scenario;
+        let flick = scenario.flick_config();
         let target = flick::FlickGen::new(config.seed, 0, &flick).next(&flick);
         Ok(Self {
             input,
@@ -73,6 +89,7 @@ impl Trial {
             frame: 0,
             seq: 0,
             next_shot: Nanos(SHOT_INTERVAL_NS),
+            approached_target: None,
             now: Nanos(0),
             interruptions: 0,
             preview: SceneTarget {
@@ -123,7 +140,11 @@ impl Trial {
                     clock_domain: 0,
                     receipt_meaning: ReceiptMeaning::AppDequeue,
                     evidence_class: EvidenceClass::SimulatedTruth,
-                    processing: vec!["scripted_target_aim".into()],
+                    processing: if self.sim.config().scenario.tracks() {
+                        vec!["scripted_pursuit_80ms".into()]
+                    } else {
+                        vec!["scripted_target_aim".into(), "staged_motion".into()]
+                    },
                     rest: Default::default(),
                 }),
             })
@@ -143,7 +164,7 @@ impl Trial {
         origin: Nanos,
     ) -> SessionHeader {
         let cfg = self.sim.config();
-        let Scenario::StaticFlick(flick) = cfg.scenario;
+        let (scenario, scoring) = kf_telemetry::replay::scenario_metadata(&cfg.scenario);
         let sensitivity = cfg.sensitivity;
         SessionHeader {
             schema: SCHEMA.into(),
@@ -189,8 +210,8 @@ impl Trial {
             }),
             rest: [
                 ("app".into(), json!({"name": "kf-web", "version": env!("CARGO_PKG_VERSION")})),
-                ("scenario".into(), json!({"id": flick::SCENARIO_ID, "version": flick::SCENARIO_VERSION, "config": flick})),
-                ("scoring".into(), json!({"model": "kf.flick.v1", "scoring_version": 1})),
+                ("scenario".into(), scenario),
+                ("scoring".into(), scoring),
                 ("render".into(), json!({"backend": backend, "present_mode": "browser_managed"})),
             ].into(),
         }
@@ -203,21 +224,57 @@ impl Trial {
         if self.frame == 0 {
             return self.start(now, []);
         }
-        if now.0 >= self.next_shot.0
+        if self.sim.config().scenario.tracks() {
+            let Some(target) = self.sim.targets().first().filter(|_| !self.sim.paused()) else {
+                return self.step(now, &[], []);
+            };
+            let delay = Nanos(
+                now.0
+                    .saturating_sub(self.now.0)
+                    .saturating_sub(PURSUIT_DELAY_NS),
+            );
+            let center = self.sim.target_position_after(target, delay);
+            let [dx, dy] = self.aim_delta(center, 1.0);
+            if [dx, dy] == [0, 0] {
+                return self.step(now, &[], []);
+            }
+            let motion = Motion {
+                t_ns: now,
+                src_ts_ns: None,
+                dx,
+                dy,
+                seq: self.seq,
+                source: 0,
+                flags: 0,
+            };
+            self.seq = self.seq.wrapping_add(1);
+            self.push(Record::Motion(motion))?;
+            return self.step(now, &[], [InputEvent::Motion(motion)]);
+        }
+        if now.0 >= self.next_shot.0.saturating_sub(APPROACH_LEAD_NS)
             && !self.sim.paused()
             && let Some(target) = self.sim.targets().first()
         {
-            let [x, y, z] = target.pos_m;
-            let s = self.sim.config().sensitivity;
-            let yaw = libm::atan2(x, -z);
-            let pitch = libm::atan2(y, libm::hypot(x, z));
-            let camera = self.sim.camera();
-            let dx = ((yaw - camera.yaw_rad()) / (s.yaw_rad_per_unit * s.sens_x)).round() as i32;
-            let dy =
-                ((camera.pitch_rad() - pitch) / (s.pitch_rad_per_unit * s.sens_y)).round() as i32;
+            let shoot = now.0 >= self.next_shot.0;
+            if !shoot && self.approached_target == Some(target.id) {
+                return self.step(now, &[], []);
+            }
+            // Step partway toward the target before the shot so this scripted
+            // recording exercises timed motion as well as replayed endpoints.
+            let fraction = if shoot { 1.0 } else { 0.5 };
+            let center = self
+                .sim
+                .target_position_after(target, Nanos(now.0.saturating_sub(self.now.0)));
+            let [dx, dy] = self.aim_delta(center, fraction);
             let seq = self.seq;
-            self.seq = self.seq.wrapping_add(3);
-            self.next_shot = Nanos(now.0.saturating_add(SHOT_INTERVAL_NS));
+            let event_count = if shoot { 3 } else { 1 };
+            self.seq = self.seq.wrapping_add(event_count as u32);
+            if shoot {
+                self.next_shot = Nanos(now.0.saturating_add(SHOT_INTERVAL_NS));
+                self.approached_target = None;
+            } else {
+                self.approached_target = Some(target.id);
+            }
             let click = |offset, state| {
                 InputEvent::Button(Button {
                     t_ns: now,
@@ -238,16 +295,29 @@ impl Trial {
                 flags: 0,
             });
             let events = [motion, click(1, button_state::DOWN), click(2, 0)];
-            for event in events {
+            let events = &events[..event_count];
+            for &event in events {
                 self.push(match event {
                     InputEvent::Motion(m) => Record::Motion(m),
                     InputEvent::Button(b) => Record::Button(b),
                     _ => unreachable!("script only emits motion and button events"),
                 })?;
             }
-            return self.step(now, &[], events);
+            return self.step(now, &[], events.iter().copied());
         }
         self.step(now, &[], [])
+    }
+
+    fn aim_delta(&self, [x, y, z]: [f64; 3], fraction: f64) -> [i32; 2] {
+        let s = self.sim.config().sensitivity;
+        let yaw = libm::atan2(x, -z);
+        let pitch = libm::atan2(y, libm::hypot(x, z));
+        let camera = self.sim.camera();
+        [
+            (fraction * (yaw - camera.yaw_rad()) / (s.yaw_rad_per_unit * s.sens_x)).round() as i32,
+            (fraction * (camera.pitch_rad() - pitch) / (s.pitch_rad_per_unit * s.sens_y)).round()
+                as i32,
+        ]
     }
 
     pub(crate) fn advance_pointer(&mut self, now: Nanos, batch: &[f64]) -> Result<(), String> {
@@ -344,7 +414,7 @@ impl Trial {
         } else {
             self.targets
                 .extend(self.sim.targets().iter().map(|t| SceneTarget {
-                    center_m: t.pos_m,
+                    center_m: self.sim.target_position(t),
                     radius_m: t.radius_m,
                 }));
         }
@@ -522,6 +592,7 @@ impl Trial {
             "shots": attempt.map_or(0, |a| a.shots),
             "hits": attempt.map_or(0, |a| a.hits),
             "score": attempt.and_then(|a| a.score()),
+            "time_on_target": attempt.and_then(|a| a.time_on_target()),
         })
     }
 }

@@ -7,6 +7,7 @@
 //! every target computes the same bits (EXPERIMENT_PLAN E10).
 
 pub mod camera;
+pub mod experiment;
 pub mod flick;
 pub mod geom;
 pub mod hash;
@@ -14,11 +15,12 @@ pub mod replay;
 pub mod rng;
 pub mod score;
 pub mod sim;
+pub mod training;
 
 pub use camera::{Camera, CameraError};
 pub use flick::FlickConfig;
 pub use score::{Attempt, Outcome};
 pub use sim::{
     ConfigError, Control, FrameError, FrameIn, MAX_SIM_HZ, Scenario, Sim, SimConfig, SimRecord,
-    Target, TrialState,
+    Target, TraceBoundary, TraceEvent, TrialState,
 };

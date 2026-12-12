@@ -1241,10 +1241,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "kf-analytics"
+version = "0.0.0"
+dependencies = [
+ "kf-core",
+ "kf-sim",
+ "kf-telemetry",
+ "libm",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "kf-cli"
 version = "0.0.0"
 dependencies = [
+ "arrow-array",
  "evdev",
+ "kf-analytics",
  "kf-core",
  "kf-dirgain",
  "kf-input",
@@ -1252,6 +1267,8 @@ dependencies = [
  "kf-store",
  "kf-telemetry",
  "libm",
+ "parquet",
+ "serde",
  "serde_json",
  "x11rb 0.14.0",
 ]
@@ -1287,6 +1304,7 @@ version = "0.0.0"
 dependencies = [
  "js-sys",
  "kf-core",
+ "kf-dirgain",
  "kf-telemetry",
  "objc2-core-foundation",
  "objc2-io-kit",
@@ -1374,7 +1392,9 @@ name = "kf-web"
 version = "0.0.0"
 dependencies = [
  "js-sys",
+ "kf-analytics",
  "kf-core",
+ "kf-dirgain",
  "kf-render",
  "kf-sim",
  "kf-telemetry",

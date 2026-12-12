@@ -27,13 +27,16 @@ fn n5_steady_state_allocations() {
 fn check_steady_frames(hz: i64, concurrent: u32) {
     let settings = Settings::default();
     let mut cfg = settings.sim_config(ValueScale::X1);
-    let Scenario::StaticFlick(ref mut flick) = cfg.scenario;
+    let Scenario::StaticFlick(ref mut flick) = cfg.scenario else {
+        unreachable!("allocation fixture uses static flick");
+    };
     flick.concurrent = concurrent;
     let header = header(
         &cfg,
         settings,
         kf_store::new_session_id(),
         vec![session_domain()],
+        None,
         None,
     );
     let mut recorder = Recorder::new(&header, FlushPolicy::default()).unwrap();
