@@ -5,6 +5,8 @@
 //! earlier; one message per frame; groups cut only between frame messages), then
 //! validated and replayed by the binary.
 
+use arrow_array::cast::AsArray;
+use arrow_array::types::{Float64Type, Int64Type, UInt64Type};
 use kf_core::input::{button, button_state};
 use kf_core::records::control_action as act;
 use kf_core::{
@@ -18,8 +20,9 @@ use kf_telemetry::json::{
 };
 use kf_telemetry::record::Record;
 use kf_telemetry::recorder::{FlushPolicy, Recorder};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde_json::{Value, json};
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,7 +37,7 @@ fn tmp(name: &str) -> PathBuf {
 
 fn header(cfg: &SimConfig, gain_hex: Option<String>) -> SessionHeader {
     let s = cfg.sensitivity;
-    let Scenario::StaticFlick(flick) = cfg.scenario;
+    let (scenario, scoring) = kf_telemetry::replay::scenario_metadata(&cfg.scenario);
     SessionHeader {
         schema: kf_telemetry::json::SCHEMA.into(),
         session_id: "0b6c9a52-4f1e-4d2a-9b7c-2e8f1a3d5c40".into(),
@@ -73,14 +76,7 @@ fn header(cfg: &SimConfig, gain_hex: Option<String>) -> SessionHeader {
             )]
             .into(),
         }),
-        rest: [
-            (
-                "scenario".to_owned(),
-                json!({"id": "flick.static", "version": 1, "config": flick}),
-            ),
-            ("scoring".to_owned(), json!({"model": "kf.flick.v1", "scoring_version": 1})),
-        ]
-        .into(),
+        rest: [("scenario".into(), scenario), ("scoring".into(), scoring)].into(),
     }
 }
 
@@ -123,6 +119,16 @@ fn session(
     seconds: i64,
     tamper: Option<usize>,
 ) -> Vec<u8> {
+    session_with_shot_interval(cfg, gain_hex, seconds, tamper, 0)
+}
+
+fn session_with_shot_interval(
+    cfg: &SimConfig,
+    gain_hex: Option<String>,
+    seconds: i64,
+    tamper: Option<usize>,
+    min_shot_interval_ns: i64,
+) -> Vec<u8> {
     let mut rec = Recorder::new(&header(cfg, gain_hex), FlushPolicy::default()).unwrap();
     let mut log = Vec::new();
     rec.push(declare(0)).unwrap();
@@ -132,13 +138,14 @@ fn session(
     let (mut carry, mut down) = ((0f64, 0f64), false);
     let (mut pending, mut out) = (Vec::new(), Vec::new());
     let mut t_prev = 0;
+    let mut next_shot_ns = 0;
     let s = cfg.sensitivity;
     for ms in 0..seconds * 1000 {
         let t = (ms + 1) * MS;
         // One report per ms from the driving mouse, aiming at the first target.
         let (mut dx, mut dy) = (0.0, 0.0);
         if let Some(tg) = sim.targets().first() {
-            let p = tg.pos_m;
+            let p = sim.target_position(tg);
             let yaw = libm::atan2(p[0], -p[2]);
             let pitch = libm::atan2(p[1], libm::hypot(p[0], p[2]));
             dx = (yaw / (s.yaw_rad_per_unit * s.sens_x) - sim.camera().yaw_units() as f64) * 0.02;
@@ -162,7 +169,10 @@ fn session(
             kf_sim::geom::angle_between(sim.camera().forward(), tg.pos_m) < 0.5 * tg.radius_m / 10.0
         });
         let mut evs = vec![m];
-        if down || on {
+        if down || (on && t >= next_shot_ns) {
+            if !down {
+                next_shot_ns = t + min_shot_interval_ns;
+            }
             evs.push(InputEvent::Button(Button {
                 t_ns: Nanos(t),
                 src_ts_ns: None,
@@ -337,6 +347,294 @@ fn live_session_validates_and_replays_identically() {
             attempts.iter().any(|a| a["kills"].as_u64() > Some(0)),
             "{v}"
         );
+    }
+}
+
+#[test]
+fn export_writes_and_bundles_computed_tables_with_provenance() {
+    let dir = tmp("export-analysis");
+    // Let each shot reach the simulation before the bot can press again.
+    // This exercises first-shot trajectories rather than unmeasured retries.
+    let log = session_with_shot_interval(&cfg(), None, 8, None, 30 * MS);
+    fs::write(dir.join("raw.kflog"), &log).unwrap();
+    let identity = kf_telemetry::manifest::sha256_hex(log.as_slice()).unwrap();
+    let (ok, analysis, text) = run(&["analyze".as_ref(), dir.as_os_str()]);
+    assert!(ok, "{text}");
+    let (ok, _, text) = run(&["export".as_ref(), dir.as_os_str()]);
+    assert!(ok, "{text}");
+    let derived = dir.join("derived");
+    let manifest: kf_telemetry::manifest::Manifest =
+        serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let tables = ["flicks", "metrics", "fitts", "directional_bias", "trials"];
+    for table in tables {
+        let name = format!("{table}.parquet");
+        let path = derived.join(&name);
+        let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap()).unwrap();
+        let metadata = builder
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .unwrap();
+        let value = |key| {
+            metadata
+                .iter()
+                .find(|kv| kv.key == key)
+                .unwrap()
+                .value
+                .as_deref()
+                .unwrap()
+        };
+        assert_eq!(value("kineforge.format_version"), "1");
+        assert_eq!(value("session_identity_sha256"), identity);
+        assert_eq!(
+            value("session_identity_sha256"),
+            analysis["session_identity_sha256"]
+        );
+        assert_eq!(value("algorithm"), analysis["algorithm"]);
+        assert_eq!(
+            value("algorithm_version"),
+            analysis["algorithm_version"].to_string()
+        );
+        assert_eq!(value("evidence_class"), "derived");
+        let params: Value = serde_json::from_str(value("params")).unwrap();
+        assert_eq!(params["scenario"]["id"], "flick.static");
+        assert_eq!(params["sim_hz"], analysis["sim_hz"]);
+        assert_eq!(params["trajectory_status"], "verified_replay");
+
+        let batch = builder.build().unwrap().next().unwrap().unwrap();
+        assert_eq!(
+            manifest.files[&format!("derived/{name}")],
+            kf_telemetry::manifest::sha256_hex(File::open(path).unwrap()).unwrap(),
+        );
+        match table {
+            "flicks" => {
+                assert_eq!(
+                    batch.num_rows(),
+                    analysis["shots"].as_array().unwrap().len()
+                );
+                let movements = batch
+                    .column_by_name("movement_time_ns")
+                    .unwrap()
+                    .as_primitive::<UInt64Type>();
+                assert!(movements.iter().flatten().any(|time| time > 0));
+            }
+            "metrics" => {
+                let names = batch.column_by_name("metric").unwrap().as_string::<i32>();
+                let index = names.iter().position(|name| name == Some("shots")).unwrap();
+                let shots = batch
+                    .column_by_name("value_u64")
+                    .unwrap()
+                    .as_primitive::<UInt64Type>();
+                assert_eq!(
+                    shots.value(index),
+                    analysis["summary"]["shots"].as_u64().unwrap()
+                );
+            }
+            "fitts" => {
+                let rates = batch
+                    .column_by_name("bits_per_second")
+                    .unwrap()
+                    .as_primitive::<Float64Type>();
+                assert_eq!(
+                    rates.iter().next().unwrap(),
+                    analysis["summary"]["fitts_throughput"]["bits_per_second"].as_f64()
+                );
+                assert!(rates.value(0) > 0.0);
+            }
+            "directional_bias" => {
+                let counts = batch
+                    .column_by_name("samples")
+                    .unwrap()
+                    .as_primitive::<UInt64Type>();
+                let lower = batch
+                    .column_by_name("along_ci95_low_rad")
+                    .unwrap()
+                    .as_primitive::<Float64Type>();
+                assert_eq!(batch.num_rows(), 8);
+                assert!(
+                    counts
+                        .iter()
+                        .zip(lower)
+                        .any(|(n, lo)| n.unwrap() >= 2 && lo.is_some())
+                );
+            }
+            "trials" => assert_eq!(
+                batch.num_rows(),
+                analysis["attempts"].as_array().unwrap().len()
+            ),
+            _ => unreachable!(),
+        }
+    }
+    let bundle = dir.join("session.kfz");
+    let (ok, _, text) = run(&[
+        "pack".as_ref(),
+        dir.as_os_str(),
+        "-o".as_ref(),
+        bundle.as_os_str(),
+    ]);
+    assert!(ok, "{text}");
+    let dest = dir.join("restored");
+    let (ok, _, text) = run(&["unpack".as_ref(), bundle.as_os_str(), dest.as_os_str()]);
+    assert!(ok, "{text}");
+    let restored = dest
+        .join("sessions")
+        .join(analysis["session_id"].as_str().unwrap())
+        .join("derived");
+    for table in tables {
+        let name = format!("{table}.parquet");
+        assert!(fs::read(restored.join(&name)).unwrap() == fs::read(derived.join(name)).unwrap());
+    }
+}
+
+#[test]
+fn export_keeps_nullable_analytics_when_replay_differs() {
+    let dir = tmp("export-analysis-mismatch");
+    fs::write(dir.join("raw.kflog"), session(&cfg(), None, 4, Some(3))).unwrap();
+    let (ok, _, text) = run(&["export".as_ref(), dir.as_os_str()]);
+    assert!(ok, "{text}");
+    let derived = dir.join("derived");
+    let batch = |name| {
+        ParquetRecordBatchReaderBuilder::try_new(File::open(derived.join(name)).unwrap())
+            .unwrap()
+            .build()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+    };
+    let flicks = batch("flicks.parquet");
+    let angles = flicks.column_by_name("angular_error_rad").unwrap();
+    let time = flicks.column_by_name("movement_time_ns").unwrap();
+    assert!(flicks.num_rows() > 0);
+    assert_eq!(angles.null_count(), 0);
+    assert_eq!(time.null_count(), flicks.num_rows());
+    assert_eq!(
+        batch("fitts.parquet")
+            .column_by_name("bits_per_second")
+            .unwrap()
+            .null_count(),
+        1
+    );
+    assert!(!derived.join("trials.parquet").exists());
+}
+
+#[test]
+fn export_writes_verified_tracking_metrics_and_trial_coverage() {
+    for family in [
+        kf_sim::training::Family::SmoothTracking,
+        kf_sim::training::Family::ReactiveTracking,
+    ] {
+        let mut config = cfg();
+        config.scenario = family.preset();
+        let dir = tmp(family.id());
+        let log = session_with_shot_interval(&config, None, 3, None, 30 * MS);
+        fs::write(dir.join("raw.kflog"), &log).unwrap();
+        let report = kf_analytics::analyze_tracking(log.as_slice()).unwrap();
+        assert!(report.summary.samples > 0);
+        let (ok, _, text) = run(&["export".as_ref(), dir.as_os_str()]);
+        assert!(ok, "{text}");
+        let derived = dir.join("derived");
+        let file = |name| File::open(derived.join(name)).unwrap();
+        let tracking =
+            ParquetRecordBatchReaderBuilder::try_new(file("tracking_error.parquet")).unwrap();
+        let metadata = tracking
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .unwrap();
+        let value = |key| {
+            metadata
+                .iter()
+                .find(|kv| kv.key == key)
+                .unwrap()
+                .value
+                .as_deref()
+                .unwrap()
+        };
+        assert_eq!(value("algorithm"), report.algorithm);
+        assert_eq!(
+            value("session_identity_sha256"),
+            report.session_identity_sha256
+        );
+        assert_eq!(value("evidence_class"), "derived");
+
+        let tracking = tracking.build().unwrap().next().unwrap().unwrap();
+        let rms = tracking
+            .column_by_name("rms_error_rad")
+            .unwrap()
+            .as_primitive::<Float64Type>();
+        let ratio = tracking
+            .column_by_name("time_on_target")
+            .unwrap()
+            .as_primitive::<Float64Type>();
+        let lag = tracking
+            .column_by_name("lag_ns")
+            .unwrap()
+            .as_primitive::<Int64Type>();
+        assert_eq!(rms.iter().next().unwrap(), report.summary.rms_error_rad);
+        assert_eq!(ratio.iter().next().unwrap(), report.summary.time_on_target);
+        assert_eq!(lag.iter().next().unwrap(), report.summary.lag_ns);
+
+        let trials = ParquetRecordBatchReaderBuilder::try_new(file("trials.parquet"))
+            .unwrap()
+            .build()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let ticks = trials
+            .column_by_name("tracking_ticks")
+            .unwrap()
+            .as_primitive::<UInt64Type>();
+        assert_eq!(
+            ticks.iter().collect::<Vec<_>>(),
+            report
+                .attempts
+                .iter()
+                .map(|a| Some(a.tracking_ticks))
+                .collect::<Vec<_>>()
+        );
+        assert!(derived.join("metrics.parquet").is_file());
+        assert!(!derived.join("flicks.parquet").exists());
+    }
+}
+
+#[test]
+fn export_keeps_the_open_attempt_from_a_recovered_tracking_session() {
+    let mut config = cfg();
+    config.scenario = kf_sim::training::Family::SmoothTracking.preset();
+    let dir = tmp("export-recovered-tracking");
+    let log = session_with_shot_interval(&config, None, 2, None, 30 * MS);
+    let cut = kf_telemetry::GroupReader::new(log.as_slice())
+        .unwrap()
+        .find(|group| {
+            group
+                .records()
+                .any(|r| matches!(r, Record::Frame(f) if (50..1000).contains(&f.first_tick)))
+        })
+        .unwrap()
+        .end as usize;
+    fs::write(dir.join("raw.kflog"), &log[..cut]).unwrap();
+    for command in ["recover", "export"] {
+        let (ok, _, text) = run(&[command.as_ref(), dir.as_os_str()]);
+        assert!(ok, "{command}: {text}");
+    }
+    let file = File::open(dir.join("derived/trials.parquet")).unwrap();
+    let trials = ParquetRecordBatchReaderBuilder::try_new(file)
+        .unwrap()
+        .build()
+        .unwrap()
+        .next()
+        .expect("a recovered attempt retains its coverage")
+        .unwrap();
+    assert_eq!(trials.num_rows(), 1);
+    let ticks = trials
+        .column_by_name("tracking_ticks")
+        .unwrap()
+        .as_primitive::<UInt64Type>();
+    assert!(ticks.value(0) > 0);
+    for name in ["outcome", "duration_ns", "score"] {
+        assert!(trials.column_by_name(name).unwrap().is_null(0), "{name}");
     }
 }
 

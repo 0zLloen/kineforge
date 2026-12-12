@@ -25,6 +25,21 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: N5 steady-state allocation guard
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo test --locked -p kf-trainer --features alloc-probe n5_steady_state_allocations -- --nocapture
+      - name: Optional ODD direct hardware transport with mocks
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo test --locked -p kf-input --features odd-hid odd::
+      - name: E11 DX12 readback with WARP
+        if: matrix.os == 'windows-2025'
+        env:
+          KF_E11_WARP: '1'
+          WGPU_DX12_COMPILER: fxc
+        run: cargo test --locked -p kf-render --test e11 -- --ignored --exact e11_static_flick_projection --nocapture
+      - name: E11 Metal readback
+        if: matrix.os == 'macos-15'
+        run: cargo test --locked -p kf-render --test e11 -- --ignored --exact e11_static_flick_projection --nocapture
 
   portable:
     name: wasm32, no_std, lint gates, reproducibility, C oracle, KFLOG parity
@@ -32,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
-      - run: cargo check --locked --target wasm32-unknown-unknown -p kf-core -p kf-dirgain -p kf-sim -p kf-telemetry
+      - run: cargo check --locked --target wasm32-unknown-unknown -p kf-core -p kf-dirgain -p kf-input -p kf-render -p kf-sim -p kf-telemetry -p kf-analytics
       - run: cargo check --locked --target thumbv7em-none-eabihf -p kf-dirgain
       - run: ci/clippy-canary.sh
       - run: ci/reproducible.sh
@@ -66,3 +81,45 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
+
+  web:
+    name: web (SwiftShader, WebGL2, OPFS, native replay)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/tests/package-lock.json
+      - run: rustup toolchain install
+      - name: Verify and extract wasm-bindgen in runner scratch space
+        run: |
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
+          asset="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/$asset.tar.gz"
+          curl --fail --silent --show-error --location \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$asset.tar.gz" --output "$archive"
+          printf '%s  %s\n' 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f "$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/kf-bindgen/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/kf-bindgen/bin" --strip-components=1 "$asset/wasm-bindgen"
+      - run: python3 web/build.py --wasm-bindgen "$RUNNER_TEMP/kf-bindgen/bin/wasm-bindgen"
+      - run: cargo build --locked -p kf-cli
+      - run: npm ci
+        working-directory: web/tests
+      - run: npx playwright install --with-deps chromium firefox
+        working-directory: web/tests
+      - name: W1 compressed transfer size
+        run: node web/tests/browser.mjs size
+      - name: ODD direct WebHID exchange with a mock device
+        run: node web/tests/odd.mjs
+      - name: Chromium E11 readback, OPFS, export/import and W10 quota
+        run: node web/tests/browser.mjs smoke chromium-webgpu chromium-webgl2 quota degradation pointer-practice fullscreen scenarios
+      - name: Firefox WebGL2 and native replay on virtual X11
+        env:
+          KF_WEB_FIREFOX_HEADED: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth libegl-mesa0 libgl1-mesa-dri
+          xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' node web/tests/browser.mjs smoke firefox-webgl2 tracking

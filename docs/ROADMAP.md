@@ -30,7 +30,7 @@ architecture is approved. "H1" etc. refer to hardware classes in
 
 ## M0 — Foundational research ✅ (this deliverable)
 
-Acceptance: the ten documents exist; decisive claims verified against primary sources; open questions listed with verification procedures; **your review and approval of STACK_DECISION.md and ARCHITECTURE.md** (approved 2026-11-22); answers to STACK_DECISION.md §6 — items 2–8 still open, each needed only by the milestone that uses it (web accessibility and hosting: M8; Linux input permissions: M6a research mode; name: before any public repo or package; toolchain install: M1; Aimlabs: AL-E experiments only; ODD questions: M2/M11).
+Acceptance: the ten documents exist; decisive claims verified against primary sources; open questions listed with verification procedures; **your review and approval of STACK_DECISION.md and ARCHITECTURE.md** (approved 2026-11-22); answers to STACK_DECISION.md §6 — items 2, 4, 5, 7 and 8 still open, each needed only by the milestone that uses it (web accessibility and hosting: M8; name: before any public repo or package; Aimlabs: AL-E experiments only; ODD questions: M2/M11).
 
 ## M1 — Toolchain, workspace, cross-target CI ✅
 
@@ -88,11 +88,71 @@ Both: nothing on the capture path blocks — per-source rings with atomic drop a
 
 **Acceptance (E0, E1):** clock characterisation fixtures for every path on H1; with uinput (available via ACL) and, if acquired, an RP2040 HID count source: Σ counts exact for every `os_raw_counts` path, scaling/acceleration detected and labelled for others; provenance in every session header.
 
+**Status 2026-12-11: implemented; not done.** What is left: an admissible E0 and dual-source ratio test with a real mouse on H1 (a pilot and two formal runs are done, EXPERIMENT_PLAN.md E0/E1: X11 against hidraw `clean` in all three, every event equal apart from hidraw's all-zero reports and the ends of the pilot; E0 accepts the unknown firmware version for this H1 mouse as a documented exception, and each formal run has fewer than E0's 100 000 events per path), evdev (needs the udev rule installed), a browser run, and a CI run (the first on Windows and macOS). `kf-input` has the wait-free rings, intake, capability report, and backends for evdev, hidraw and X11 (Linux), Raw Input (Windows), IOHID (macOS) and Pointer Lock (browser), plus the Wayland decoder; `kf-cli capture caps | record | clock | fidelity` records sessions and computes the E0 and E1 reports; `tools/web-probe` is a plain-JavaScript page for the browser part of E0 (browser E1 has no tool yet). **E1 so far** (X11, uinput test mouse verified detached from the pointer before every pattern, motion only): 5 323 of 5 323 reports exact up to 1 kHz, cumulative error 0 (EXPERIMENT_PLAN.md E1); every session header carries provenance and lists the environment facts nobody supplied, and each X11 source's declaration carries its device's libinput acceleration. **Never run on real input:** evdev, Wayland, Windows, macOS and the browser backend; the last three are compile-checked and linted, with host tests of their decoders. Privacy: no node with a keyboard collection or keyboard key is ever opened; reports and fixtures hold statistics only, and device identity only on request; `record` refuses an output directory that git would see. Deviations: a scoped udev rule instead of group membership (STACK_DECISION.md §6 item 3; the user installs it); the macOS default stays undecided (X-M1), only IOHID is built and it never prompts; no Wayland or winit source (no window before M7); Linux and macOS threads run at normal priority and say so; wheel input is not captured (unit unspecified); no sim ring or per-frame messages yet (M7); `RIDEV_NOLEGACY` is not used (M7); `kf-input` depends on `kf-telemetry` (declarations and records); unsafe code is confined to `windows.rs`, `macos.rs` and one ioctl in `linux/evdev.rs`. A five-lens design review produced the second design revision; a code review's 30 findings (16 of them reproduced by a verifier) were addressed, and a second pass re-verified those fixes and found 9 more (among them two false `clean` verdicts of the ratio test), fixed with regression tests. The ratio test was then reworked (it estimates the lag first) after a third check found more wrong verdicts; three verifiers ran about 120 000 simulated pairs and 66 mutations against the rework and found no high-severity defect; what they did find was fixed or, where the values cannot decide, documented. None of the thresholds is calibrated on recorded streams yet.
+
 ## M7 — Native vertical slice (minimal prototype, part 1)
 
 - winit window + thin wgpu renderer (instanced targets, crosshair, environment), egui HUD/settings, present-mode selection, `desired_maximum_frame_latency = 1` default, frame statistics recorded; static-flick scenario end to end with KFLOG recording.
 
 **Acceptance:** N1, N2 (Fifo), N5 (headless input→sim→encode loop) on H1 @ 165 Hz, N6 measured; EXPERIMENT_PLAN E11 (render–sim geometric consistency) passes on Vulkan (and DX12/Metal in CI); session validates and replays bit-identically (drain-faithful) in `kf-cli`.
+
+**Status 2026-12-11. Complete.** `kf-render` draws the arena, instanced
+sphere targets and pixel-snapped crosshair from a `kf-core` `SceneView`.
+`kf-trainer` opens a winit window with an egui HUD, sensitivity and vertical
+FOV controls, and present-mode selection. FIFO with desired maximum frame
+latency 1 is the default. The trainer records host CPU frame timing and
+leaves hardware presentation timestamps unknown. The wgpu version comparison
+is in STACK_DECISION.md §7.
+
+- Preview with `cargo run --locked -p kf-trainer`. The preview opens a window
+  without starting input capture.
+- Generate a scripted static-flick KFLOG with
+  `cargo run --locked -p kf-trainer -- --synthetic <output-directory>`.
+  The command prints the session directory for `kf-cli validate` and
+  `kf-cli replay`. The scripted session validated without warnings and
+  replayed identically across 168 frames and 32 shots.
+- The initial live path uses one selected X11 device. On Linux X11, launch
+  with `--x11-device ID` and choose **Start recording** in the focused window.
+  Esc, focus loss and trial completion end capture. The trainer saves sessions
+  under the user's private KineForge data directory. If the standard data
+  directory is inside a Git working tree, set `XDG_DATA_HOME` to a private
+  location outside that tree. On H1, one selected X11 source produced 9 408
+  motion records and 46 shots. The private session validated and replayed all
+  3 615 frames bit-identically. Windows, macOS and Wayland live integration
+  remain open.
+
+The E11 readback test passed at 16:9, 16:10, 4:3 and 21:9 with even and odd
+surface dimensions on H1 Vulkan, Windows DX12 through WARP, and macOS
+Metal. [Windows and macOS E11 CI](https://github.com/0zLloen/kineforge/actions/runs/48814974084)
+The renderer also passed the
+`wasm32-unknown-unknown` compile check. The trainer passed compile checks for
+`x86_64-pc-windows-msvc` and `aarch64-apple-darwin`.
+
+The trainer caches HUD meshes and GPU uploads between repaints and draws the
+HUD in the scene pass. The synthetic timing command exercises input, sim,
+recorder and renderer together. The short H1 fullscreen run met the N1
+number at 1.335 ms CPU p99. Its frame-interval p99 was 7.877 ms against the
+6.667 ms N2 budget. See PERFORMANCE_PLAN.md §7 for the mixed-focus
+five-minute result and the clear-only diagnosis. On H1, the usual N2 misses
+come from wgpu's Vulkan submission-fence wait, with occasional longer stalls
+in `vkQueuePresentKHR`. In §7.2, 1 871 of 1 877 moderate host misses retained
+one-refresh Vulkan completion spacing. The Linux Vulkan/X11 FIFO path now
+schedules redraws at the monitor's refresh period. In the five-minute H1
+foreground run, CPU p99 was 0.462 ms, frame-start p99 was 6.105 ms, and zero
+of 49 500 intervals exceeded 9.091 ms. Both foreground budgets passed and
+the recording validated and replayed bit-identically (PERFORMANCE_PLAN.md
+§7.3). With eight background CPU workers the frame-start p99 rose to
+6.929 ms while the long-interval rate stayed within budget (§7.4). Two
+Cinnamon hide/restore cycles returned to roughly 6.080 ms p99, with no
+post-restore intervals over 9.091 ms (§7.5). The five-minute eight-worker
+rerun with `--realtime-render` passed both N2 limits at 6.075 ms frame-start
+p99 and zero long intervals in 49 500 focused frames (§7.6). N5 measured
+zero allocations in 4 950 frames each at 1 kHz and 8 kHz, including repeated
+KFLOG group encoding (§7.7). N6 measured 204 requests and 68 973 requested
+bytes per frame at p99 for the renderer and HUD together (§7.8). H1 has no
+optical equipment available. The approved M7 exception covers the panel
+cadence cross-check, and physical scanout remains unmeasured (§7.9).
+The M6 hardware validation remains open.
 
 ## M8 — Web vertical slice on static hosting (minimal prototype, part 2)
 
@@ -100,11 +160,61 @@ Both: nothing on the capture path blocks — per-source rings with atomic drop a
 
 **Acceptance:** W1 size measured (single vs dual artifact decided on data) and ≤ ceiling; W2/W3 load times; Playwright smoke in CI (WebGPU-SwiftShader + WebGL2: render, readback hash, OPFS write/read, export); a session exported from Chromium and Firefox replays bit-identically in native `kf-cli`; EXPERIMENT_PLAN E11 passes on WebGPU-SwiftShader and WebGL2; the degradation matrix (WEB_PLATFORM_RESEARCH.md §2.9) is implemented and W10 (quota exhaustion) passes; browser experiments X-B1, X-B5, X-B7 run and recorded.
 
+**Status 2026-12-11. Complete and deployed.**
+The trainer starts with scripted input and records to OPFS. Pointer Lock
+practice is explicitly selected and stays outside the session log. The
+build output is ready for Cloudflare Pages, with a loopback preview using
+the same browser policies. The single dual-backend artifact is 1.29 MB
+Brotli. Chromium WebGPU and WebGL2 pass E11. Chromium and Firefox exports
+match native replay bit for bit. The isolated verification branch passed the
+Chromium and Firefox jobs, including forced quota exhaustion and the
+fallback checks. [GitHub Actions run 48821944763](https://github.com/0zLloen/kineforge/actions/runs/48821944763)
+
+The public demo debuted on GitHub Pages from the `codex/m8-pages` build-only
+branch at commit `8a7addd`. The host uses the browser's reduced timing
+precision. The first live smoke for build `3a73d66233db3915` verified the served
+assets, scripted recording and export, bit-identical native replay, and
+an offline reload. [Live demo](https://0zlloen.github.io/kineforge/) · [Published build](https://github.com/0zLloen/kineforge/tree/codex/m8-pages)
+
+See PERFORMANCE_PLAN §8 and EXPERIMENT_PLAN §P for timings, quota recovery,
+and X-B1/X-B5/X-B7. The M6 hardware validation remains open.
+
 ## M9 — Analytics v1 (`kf-analytics`)
 
 Flick segmentation, endpoint error (along/across), overshoot, submovements, reaction time, Fitts throughput (W_e = 4.133·SD), tracking RMS error / time-on-target / lag, directional bias with CIs.
 
 **Acceptance:** hand-computed and synthetic-trajectory fixtures with known answers; identical results native vs wasm (declared tolerance for float kernels); derived Parquet tables carry provenance metadata.
+
+**Status 2026-12-11. M9 software and fixture checks complete locally.** Use
+`kf-cli analyze <raw.kflog | session-dir>` for per-shot JSON and a session
+summary. The browser can analyze saved recordings and imported sessions.
+The report includes accuracy, signed along/across endpoint error, angular
+target width, target age in simulation ticks, and KFLOG/input provenance.
+Drain-faithful replay supplies the applied aim between target spawn and its
+first shot for movement onset, movement time, peak overshoot, and corrective
+bursts. A pause or input gap leaves trajectory metrics null for the affected
+shot while preserving its recorded endpoint. Hand-computed and scripted
+fixtures pass natively and under WASI. A scripted session imported in Chromium
+and Firefox matched the native CLI for onset (10.25 ms after spawn), movement
+time (40.25 ms), peak overshoot (0.04 rad), and one corrective burst.
+The report also gives a descriptive Fitts throughput estimate across the
+session's target sizes and distances, plus mean directional endpoint bias
+and 95% confidence intervals in eight movement sectors. Scripted recordings
+from Chromium (WebGPU and WebGL2) and Firefox (WebGL2) matched their native
+CLI reports within `10⁻¹² × max(1, |expected|)` for numeric fields. The smooth
+and reactive tracking reports add RMS angular error, time on target, and
+cross-correlation lag. Chromium and Firefox scripted sessions matched native
+analysis and recovered the scripted delay at the 10 ms lag resolution.
+`kf-cli export` writes typed `trials`, `metrics`, `flicks`, `fitts`,
+`directional_bias`, and `tracking_error` tables as applicable. Readback tests
+verify provenance, missing values, recovery and `.kfz` archive round trips.
+
+The larger arena, fullscreen controls, and shot-endpoint analysis are live
+on GitHub Pages as build `35e875b08a615c34`, published from `codex/m8-pages`
+at `99fbc0e`. Live Chromium (WebGPU and WebGL2) and Firefox (WebGL2) reports
+matched the native CLI for saved and imported scripted sessions. Chromium
+also passed fullscreen entry and exit during recording and the embedded
+mobile fallback. All three profiles passed offline reload. [Live demo](https://0zlloen.github.io/kineforge/) · [Published build](https://github.com/0zLloen/kineforge/tree/99fbc0ebf9fc9292589533dea5e6bbffade308db)
 
 ## M10 — Aim trainer v1
 
@@ -112,11 +222,36 @@ Scenario file format; families: static flick, dynamic flick (moving targets), ce
 
 **Acceptance:** every family and every experiment schedule reproducible from seed (hash test); scoring fixtures; usability pass on native and web; N1/N2 hold in the heaviest scenario.
 
+**Status 2026-12-11. Trainer software implemented locally.** The native and
+browser trainers expose all eight families. Native accepts versioned JSON
+scenarios and scheduled experiment blocks, and both apps offer unrecorded
+mouse practice. Hash and scoring fixtures cover all eight modes natively and
+under WASI. ABBA, Latin-square, and seeded random order fixtures verify
+schedule reproducibility. Recorded native blocks carry the condition,
+configuration fingerprint and warm-up markers. Hardware usability remains
+open. [Trainer guide](TRAINER.md)
+
+**H1 performance, 2026-12-12.** The five-minute, 64-target switching run
+passed N1 and N2 with all 49,500 measured frames focused. CPU p99 was 0.275 ms,
+frame-start p99 was 6.071 ms, and zero intervals exceeded 9.091 ms. The
+scripted session validated and replayed bit-identically.
+[H1 benchmark results](PERFORMANCE_PLAN.md#9-m10-maximum-concurrency-foreground-run-on-h1-2026-12-12)
+
 ## M11 — Calibration (Open Directional DPI)
 
 Port the authoritative calibration analysis (frozen with fixtures from real logs first), fitting/validation (E8), profile comparison, export as ODD JSON + 28-byte profile (with the JSON ↔ bytes fixtures from OpenMouse tests 11/19, moved from M2), upload via `kf-input` feature `odd-hid` (hidapi/hidraw natively, WebHID on Chromium; with the QMK raw-HID framing test, moved from M2).
 
 **Acceptance:** analysis output equals the frozen fixtures; exported profiles byte-equal ODD's serializer; held-out validation report generated; **profile export refused for sources outside the calibration-validity rule** (EXPERIMENT_PLAN E8; e.g. accelerated browser streams); E8 step 0 (hidraw vs browser fit comparison) reported; firmware round-trip on the Glorious mouse (with your consent; device writes are irreversible-ish operations).
+
+**Status 2026-12-11. Offline tools and protocol checks implemented.** ODD
+JSON and binary profile conversion matches upstream vectors. The calibration
+report matches the authoritative analysis on a synthetic fixture and reports
+seeded held-out error. Adjusted input is diagnostic only. Imported trajectory
+JSON provides declared provenance, so the report is ineligible for fitted
+firmware export. Feature-report and QMK framing match upstream C vectors.
+The direct Linux and WebHID transports verify volatile writes in mock tests.
+Frozen eligible real logs, the E8 dual-source comparison, and a consented
+device round trip remain open. [Calibration guide](CALIBRATION.md)
 
 ## M12 — Measurement tooling
 
@@ -124,11 +259,28 @@ Photodiode + microcontroller rig firmware and host tool; E5 latency and E6 pacin
 
 **Acceptance:** rig self-test (LED loopback) shows ≤0.1 ms timing error; baseline N11 latency numbers recorded per configuration.
 
+**Status 2026-12-11. Offline reports and portable rig core implemented.**
+`kf-cli measure` reads external rig-clock latency samples and KFLOG pacing.
+Synthetic checks cover the LED self-test logic, count patterns, and the
+distinction between host and present timing. The portable core builds for
+Cortex-M4. Board integration, physical loopback, and N11 baselines remain
+open. [Measurement tools](../tools/measurement/README.md)
+
 ## M13 — Packaging and release
 
 cargo-dist release workflow; .app/.dmg (signed + notarised on macOS runners), MSI (signed), deb/AppImage; web deploy; licence notices (cargo-about); SBOM.
 
 **Acceptance:** clean-machine install tests per OS; web deploy passes the smoke suite against production headers; unsigned release artifacts rebuild bit-identically and their SHA-256s are published next to the SBOM.
+
+**Status 2026-12-11. Unsigned packaging prepared locally.** Linux tar and
+Debian packages include a checksum manifest, a Cargo dependency SBOM, and
+available third-party notices. Two independent x86-64 Linux builds produced
+byte-identical archives and SBOMs. Both programs passed help-command smoke
+checks from extracted packages. The desktop packager stages macOS and Windows
+archives and supports platform tools for `.dmg` and `.msi`. Package metadata
+and ZIP reproducibility pass in portable tests. Native installer rehearsals,
+distribution notices, signing, clean-machine checks, and publication remain
+open. [Release packaging](RELEASE_PACKAGING.md)
 
 ## F — Future extensions (each only when a concrete need exists)
 

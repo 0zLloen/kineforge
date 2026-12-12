@@ -2,7 +2,7 @@
 //! round trip of the golden logs, and a malicious-archive suite that must
 //! only ever return errors. No file system, so it runs on wasm32 too.
 
-use kf_telemetry::kfz::{DERIVED_TABLES, Error, KfzWriter, Limits, RAW, unpack};
+use kf_telemetry::kfz::{Error, KfzWriter, Limits, RAW, table_names, unpack};
 use kf_telemetry::recover::{Sidecar, hex, recovered_stream};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -46,7 +46,7 @@ fn members(raw: &[u8]) -> Members {
     m.insert(RAW.into(), raw.to_vec());
     m.insert("manifest.json".into(), MANIFEST.to_vec());
     m.insert("FORMAT.md".into(), FORMAT_MD.as_bytes().to_vec());
-    for t in DERIVED_TABLES {
+    for t in table_names() {
         m.insert(
             format!("{t}.parquet"),
             format!("PAR1 {t} PAR1").into_bytes(),
@@ -158,7 +158,7 @@ fn writer_rejects_bad_members() {
         "/raw.kflog",
         "derived/frames.parquet",
         "raw.kflog/",
-        "trials.parquet",
+        "TRIALS.parquet",
         "raw.recovered.json",
     ] {
         assert!(
@@ -189,7 +189,7 @@ fn rejects_names_off_the_allow_list() {
         "raw.kflog ",
         "x.parquet",
         ".parquet",
-        "trials.parquet",
+        "TRIALS.parquet",
         "raw.recovered.json",
         "read_kflog.py",
     ] {

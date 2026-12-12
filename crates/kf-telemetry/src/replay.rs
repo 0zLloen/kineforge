@@ -1,18 +1,52 @@
-//! `kf-cli replay`: re-simulates a session from its raw log, frame by frame
+//! Re-simulates a session from its raw log, frame by frame
 //! (DATA_SPECIFICATION.md §9.1), and compares every regenerated
 //! `sim_control`, `sim_camera`, `sim_target` and `sim_shot` record with the
 //! logged one. Memory stays bounded: the log is read group by group.
 
+use crate::format::Kind;
+use crate::json::{SessionHeader, SourceDeclaration};
+use crate::reader::{Group, GroupReader};
+use crate::record::Record;
 use kf_core::{SimCamera, SimShot, SimTarget, SourceId, Units, ValueScale};
 use kf_sim::replay::{Item, Mismatch, Replay, Report};
-use kf_sim::{Attempt, FlickConfig, Scenario, SimConfig, SimRecord};
-use kf_telemetry::format::Kind;
-use kf_telemetry::json::{SessionHeader, SourceDeclaration};
-use kf_telemetry::reader::GroupReader;
-use kf_telemetry::record::Record;
+use kf_sim::training::Family;
+use kf_sim::{Attempt, Scenario, SimConfig, SimRecord};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Read;
+
+/// Versioned scenario and scoring objects shared by native and web recorders.
+pub fn scenario_metadata(scenario: &Scenario) -> (Value, Value) {
+    let config = match scenario {
+        Scenario::StaticFlick(config) => json!(config),
+        Scenario::Training(_, config) => json!(config),
+    };
+    (
+        json!({"id": scenario.id(), "version": 1, "config": config}),
+        json!({"model": scenario.scoring_model(), "scoring_version": 1}),
+    )
+}
+
+pub fn scenario_from_metadata(value: &Value) -> Result<Scenario, String> {
+    let id = value.get("id").and_then(Value::as_str);
+    let version = value.get("version").and_then(Value::as_u64);
+    if version != Some(1) {
+        return Err(format!("unsupported scenario version {version:?}"));
+    }
+    let config = value.get("config").ok_or("scenario.config is missing")?;
+    if id == Some(kf_sim::flick::SCENARIO_ID) {
+        serde_json::from_value(config.clone())
+            .map(Scenario::StaticFlick)
+            .map_err(|e| format!("scenario.config: {e}"))
+    } else {
+        let family = id
+            .and_then(Family::from_id)
+            .ok_or_else(|| format!("unsupported scenario {id:?}"))?;
+        serde_json::from_value(config.clone())
+            .map(|config| Scenario::Training(family, config))
+            .map_err(|e| format!("scenario.config: {e}"))
+    }
+}
 
 /// The `simulation.rng`, `sensitivity.directional_gain`, `scenario` and
 /// `scoring` header fields mapped to a simulation (DATA_SPECIFICATION.md §7;
@@ -71,26 +105,17 @@ pub fn sim_config(h: &SessionHeader, driving: &SourceDeclaration) -> Result<SimC
             )
         }
     };
-    let scenario = h.rest.get("scenario").ok_or("the header has no scenario")?;
-    if scenario.get("id") != Some(&json!(kf_sim::flick::SCENARIO_ID))
-        || scenario.get("version") != Some(&json!(kf_sim::flick::SCENARIO_VERSION))
-    {
-        return Err(format!(
-            "scenario {} version {} is not supported",
-            scenario.get("id").unwrap_or(&Value::Null),
-            scenario.get("version").unwrap_or(&Value::Null)
-        ));
-    }
-    let flick: FlickConfig =
-        serde_json::from_value(scenario.get("config").cloned().unwrap_or_default())
-            .map_err(|e| format!("scenario.config: {e}"))?;
+    let scenario =
+        scenario_from_metadata(h.rest.get("scenario").ok_or("the header has no scenario")?)?;
     let scoring = h.rest.get("scoring");
-    if scoring.and_then(|s| s.get("model")) != Some(&json!("kf.flick.v1"))
+    if scoring.and_then(|s| s.get("model")).and_then(Value::as_str)
+        != Some(scenario.scoring_model())
         || scoring.and_then(|s| s.get("scoring_version")) != Some(&json!(1))
     {
         return Err(format!(
-            "scoring {} is not kf.flick.v1 version 1",
-            scoring.unwrap_or(&Value::Null)
+            "scoring {} is not {} version 1",
+            scoring.unwrap_or(&Value::Null),
+            scenario.scoring_model()
         ));
     }
     Ok(SimConfig {
@@ -107,7 +132,7 @@ pub fn sim_config(h: &SessionHeader, driving: &SourceDeclaration) -> Result<SimC
         gain,
         driving_source: sim.input_source,
         max_catch_up_ticks: 0, // live only
-        scenario: Scenario::StaticFlick(flick),
+        scenario,
     })
 }
 
@@ -125,6 +150,11 @@ fn item(r: &Record) -> Option<Item> {
         Record::Annotation(a) => Item::Annotation(a.clone()),
         _ => return None,
     })
+}
+
+/// Maps a committed KFLOG group's records to the simulation replay input.
+pub fn replay_items(group: &Group) -> impl Iterator<Item = Item> + '_ {
+    group.records().filter_map(item)
 }
 
 /// A replay and what recorded the session (DATA_SPECIFICATION.md §9.4: a
@@ -184,10 +214,8 @@ pub fn replay<R: Read>(r: R) -> Result<Replayed, String> {
             }
             continue;
         };
-        for rec in g.records() {
-            if let Some(i) = item(rec) {
-                r.push(i);
-            }
+        for item in replay_items(&g) {
+            r.push(item);
         }
         r.end_group();
         if r.stopped() {
@@ -229,7 +257,7 @@ pub fn replay<R: Read>(r: R) -> Result<Replayed, String> {
 }
 
 fn attempt_json(a: &Attempt) -> Value {
-    json!({
+    let mut result = json!({
         "ordinal": a.ordinal,
         "trial": a.trial,
         "outcome": a.outcome,
@@ -247,7 +275,13 @@ fn attempt_json(a: &Attempt) -> Value {
         "mean_ttk_ns": a.mean_ttk_ns(),
         "mean_ang_err_rad": a.mean_ang_err_rad(),
         "score": a.score(),
-    })
+    });
+    if let Some(time_on_target) = a.time_on_target() {
+        result["time_on_target"] = json!(time_on_target);
+        result["tracking_ticks"] = json!(a.tracking_ticks);
+        result["tracking_on_target_ticks"] = json!(a.tracking_on_target_ticks);
+    }
+    result
 }
 
 fn record_json(r: &Option<SimRecord>) -> Value {
@@ -263,7 +297,7 @@ fn record_json(r: &Option<SimRecord>) -> Value {
 }
 
 /// The report as JSON (`kf-cli replay` output).
-pub fn report_json(x: &Replayed) -> Value {
+pub fn report_json(x: &Replayed, app: &str) -> Value {
     let r = &x.report;
     let mismatch = r.mismatch.as_ref().map(|m: &Mismatch| {
         json!({
@@ -289,7 +323,7 @@ pub fn report_json(x: &Replayed) -> Value {
         "scoring": {"model": "kf.flick.v1", "scoring_version": 1},
         "recorded_by": x.recorded_by,
         "gain_engine": x.gain_engine,
-        "replayed_by": {"name": "kf-cli", "version": env!("CARGO_PKG_VERSION")},
+        "replayed_by": {"name": app, "version": env!("CARGO_PKG_VERSION")},
         "attempts": r.attempts.iter().map(attempt_json).collect::<Vec<_>>(),
         "running_attempt": r.current.as_ref().map(attempt_json),
     })

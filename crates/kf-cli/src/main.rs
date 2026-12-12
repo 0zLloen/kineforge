@@ -1,13 +1,19 @@
-//! `kf-cli` v0 (ARCHITECTURE.md §2, ROADMAP M4): headless tools for raw logs
-//! and session bundles. Arguments are parsed by hand (std only). Exit codes:
-//! 0 success, 1 failure (or validation errors), 2 bad command line.
+//! `kf-cli` v0 (ARCHITECTURE.md §2, ROADMAP M4, M6): headless tools for raw
+//! logs and session bundles, and for capturing input into one. Arguments are
+//! parsed by hand (std only). Exit codes: 0 success, 1 failure (or validation
+//! errors), 2 bad command line.
 
 mod bench;
-mod replay;
+mod calibration;
+mod capture;
+mod capture_session;
+mod export_analysis;
+mod measurement;
+mod profile;
 
 use kf_store::{DERIVED, MANIFEST, Recovery, SIDECAR};
 use kf_telemetry::json::end_reason;
-use kf_telemetry::kfz::{self, DERIVED_TABLES, KfzWriter, Limits};
+use kf_telemetry::kfz::{self, KfzWriter, Limits, table_names};
 use kf_telemetry::manifest::{Manifest, sha256_hex};
 use kf_telemetry::recover::{Outcome, recover};
 use kf_telemetry::validate::{Report, validate};
@@ -32,21 +38,63 @@ usage: kf-cli <command> [arguments]
   pack <session-dir> -o <file.kfz>      export a session as a stored ZIP
   unpack <file.kfz> <root> [--quota BYTES]
                                         import into <root>/sessions/<session-id>/
-  replay <raw.kflog | session-dir>      re-simulate a session frame by frame and compare
-                                        every sim_* record; JSON report with per-attempt
-                                        scores (kf.flick.v1); exit 1 unless identical
+  replay <raw.kflog | session-dir>      re-simulate a session and compare every sim_* record
+  analyze <raw.kflog | session-dir>     report static-flick or tracking metrics as JSON
+  schedule <experiment.json>           show the linked, reproducible block order
+  measure pacing <raw.kflog | session-dir> [--refresh-hz HZ]
+  measure latency <rig-run.json>       report externally timed click-to-light trials
+  profile encode <profile.json> [-o <profile.bin>]
+  profile decode <profile.bin>
+  profile compare <left.json|bin> <right.json|bin>
+  profile device-read <device> [-o <profile.bin>]
+  profile upload-volatile <device> <profile.bin>
+                                        direct wired ODD (Linux with odd-hid)
+  calibration report <trajectories.json> [--seed N]
+                                        compare held-out motion with a candidate gain
   golden <dir>                          write the golden example logs
   bench [--seconds 10] [--sources 3] [--rate 8000] [--frames 1000] [--out DIR]
         [--fsync-ms 1000] [--flush-ms 100]
                                         synthetic telemetry run (N9a); JSON on stdout,
                                         progress lines on stderr
+  capture caps                          what can be captured here, as JSON; opens nothing
+  capture record --backend B [--backend B2 ...] --seconds S [--events N] --out DIR
+                 [--declare KEY=VALUE ...] [--include-device]
+                                        record mouse input into DIR/sessions/<session-id>/
+                                        (new, and not where git would see it: capture/...);
+                                        JSON summary; exit 1 unless valid and completed (it
+                                        ends early when every backend is gone)
+  capture clock <session-dir> [--out FILE] [--include-device]
+                                        E0 clock statistics per source, as JSON
+  capture fidelity <session-dir> [--include-device]
+                                        E1 comparison with the recorded test pattern and
+                                        with device reports, as JSON
 
+--include-device adds mouse names and USB ids, GPU ids and drivers, and the declared
+mouse_model, firmware and gpu; nothing else identifies a device.
+--declare states what cannot be read here: cpi, polling_hz, mouse_model, firmware, gpu,
+os_version, kernel, session_type, desktop, refresh_hz, pointer_accel. Reports list under
+\"missing\" what is neither read nor declared, and under \"withheld\" what
+--include-device would show.
 A session-dir with a raw.recovered.json sidecar is read as its recovered stream.
 ";
 
-const COMMANDS: [&str; 10] = [
-    "validate", "inspect", "dump", "recover", "export", "pack", "unpack", "replay", "golden",
+const COMMANDS: &[&str] = &[
+    "validate",
+    "inspect",
+    "dump",
+    "recover",
+    "export",
+    "pack",
+    "unpack",
+    "replay",
+    "analyze",
+    "golden",
     "bench",
+    "capture",
+    "schedule",
+    "measure",
+    "profile",
+    "calibration",
 ];
 
 type Res<T = ExitCode> = Result<T, Box<dyn Error>>;
@@ -131,6 +179,18 @@ fn run(args: &[String]) -> Res {
         print!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
     }
+    if cmd == "capture" {
+        return capture::run(rest);
+    }
+    if cmd == "measure" {
+        return measurement::run(rest);
+    }
+    if cmd == "profile" {
+        return profile::run(rest);
+    }
+    if cmd == "calibration" {
+        return calibration::run(rest);
+    }
     let flags: &[&str] = match cmd.as_str() {
         "pack" => &["-o"],
         "unpack" => &["--quota"],
@@ -162,6 +222,17 @@ fn run(args: &[String]) -> Res {
             num(&opts, "--quota", u64::MAX)?,
         ),
         ("replay", [p]) => cmd_replay(Path::new(p)),
+        ("analyze", [p]) => cmd_analyze(Path::new(p)),
+        ("schedule", [p]) => {
+            let plan: kf_sim::experiment::ExperimentPlan =
+                serde_json::from_reader(BufReader::new(File::open(p)?))?;
+            let blocks = plan.schedule()?;
+            let report: Vec<_> = blocks.iter().map(|block| json!({"header": plan.block_link(block), "simulation_seed": format!("{:#x}", block.simulation_seed)})).collect();
+            let mut out = io::stdout().lock();
+            serde_json::to_writer_pretty(&mut out, &report)?;
+            writeln!(out)?;
+            Ok(ExitCode::SUCCESS)
+        }
         ("golden", [d]) => golden(Path::new(d)),
         ("bench", []) => bench::run(&opts),
         (c, _) if COMMANDS.contains(&c) => usage(format!("wrong arguments for {c}")),
@@ -225,15 +296,30 @@ fn cmd_validate(path: &Path) -> Res {
 }
 
 fn cmd_replay(path: &Path) -> Res {
-    let replayed = replay::replay(open(path)?)?;
+    let replayed = kf_telemetry::replay::replay(open(path)?)?;
     let mut out = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut out, &replay::report_json(&replayed))?;
+    serde_json::to_writer_pretty(
+        &mut out,
+        &kf_telemetry::replay::report_json(&replayed, "kf-cli"),
+    )?;
     writeln!(out)?;
     Ok(if replayed.report.identical() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+fn cmd_analyze(path: &Path) -> Res {
+    let id = kf_analytics::recorded_scenario(open(path)?)?;
+    let mut out = io::stdout().lock();
+    if matches!(id.as_deref(), Some("tracking.smooth" | "tracking.reactive")) {
+        serde_json::to_writer_pretty(&mut out, &kf_analytics::analyze_tracking(open(path)?)?)?;
+    } else {
+        serde_json::to_writer_pretty(&mut out, &kf_analytics::analyze_static_flick(open(path)?)?)?;
+    }
+    writeln!(out)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 // ponytail: a session dir is read 4 times (sidecar check + validate, twice
@@ -252,6 +338,8 @@ fn inspect(path: &Path) -> Res {
             "schema": h.schema,
             "started_at_utc": h.started_at_utc,
             "app": h.rest.get("app"),
+            "scenario": h.rest.get("scenario"),
+            "experiment": h.rest.get("experiment"),
             "simulation": h.simulation.as_ref().map(|s| json!({"sim_hz": s.sim_hz, "input_source": s.input_source})),
         })
     });
@@ -321,17 +409,27 @@ fn export(dir: &Path) -> Res {
     let m = ended_manifest(dir)?;
     let derived = dir.join(DERIVED);
     fs::create_dir_all(&derived)?;
-    let tables = kf_telemetry::parquet::export(
-        kf_store::session_stream(dir)?,
-        &m.session_identity_sha256,
-        |t| File::create(derived.join(format!("{t}.parquet"))),
-    )?;
-    for t in &tables {
-        println!("{DERIVED}/{}.parquet: {} rows", t.table, t.rows);
-    }
-    kf_store::write_built_manifest(dir, m, u64::MAX)?;
-    println!("{MANIFEST}");
-    Ok(ExitCode::SUCCESS)
+    let stage = dir.join(format!(".export-{}", kf_store::new_session_id()));
+    fs::create_dir(&stage)?;
+    let result = (|| -> Res {
+        let mut tables = kf_telemetry::parquet::export(
+            kf_store::session_stream(dir)?,
+            &m.session_identity_sha256,
+            |t| File::create_new(stage.join(format!("{t}.parquet"))),
+        )?;
+        tables.extend(export_analysis::export(dir, &stage, &m)?);
+        for table in tables {
+            let name = format!("{}.parquet", table.table);
+            drop(table.out);
+            fs::rename(stage.join(&name), derived.join(&name))?;
+            println!("{DERIVED}/{name}: {} rows", table.rows);
+        }
+        kf_store::write_built_manifest(dir, m, u64::MAX)?;
+        println!("{MANIFEST}");
+        Ok(ExitCode::SUCCESS)
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    result
 }
 
 /// Members: `raw.kflog` (the session stream, so a recovered session ships
@@ -339,8 +437,7 @@ fn export(dir: &Path) -> Res {
 /// the derived tables present (flat names), `FORMAT.md`.
 fn pack(dir: &Path, out: &Path) -> Res {
     let mut m = ended_manifest(dir)?;
-    let tables: Vec<(String, PathBuf)> = DERIVED_TABLES
-        .iter()
+    let tables: Vec<(String, PathBuf)> = table_names()
         .map(|t| format!("{t}.parquet"))
         .map(|n| (n.clone(), dir.join(DERIVED).join(n)))
         .filter(|(_, p)| p.is_file())

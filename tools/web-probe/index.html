@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KineForge browser clock probe</title>
+<h1>Browser clock probe (EXPERIMENT_PLAN E0)</h1>
+<p>Measures how this browser timestamps mouse movement. A start button locks the pointer; then move the
+mouse continuously for at least two minutes at its highest report rate (100 000 events), and press
+<kbd>Esc</kbd> to stop.</p>
+<p>Only the statistics shown below are computed. Events, positions and movement values are not kept, nothing is
+sent anywhere, and nothing is stored unless you save the summary.</p>
+<p>Lock the pointer:
+<button id="unadjusted">with unadjusted movement</button>
+<button id="adjusted">without (OS acceleration applies)</button></p>
+<p id="status" role="status">Idle.</p>
+<p><button id="save" disabled>Save summary (JSON)</button></p>
+<pre id="summary"></pre>
+<script src="probe.js"></script>
+</html>

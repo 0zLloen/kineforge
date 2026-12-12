@@ -219,7 +219,9 @@ pub(crate) fn encode_fixed(rec: &Record, out: &mut Vec<u8>) -> Result<(), Encode
             put(&c.pitch_rad.to_le_bytes());
         }
         Record::SimTarget(t) => {
-            finite(kind, &rec.floats())?;
+            finite(kind, &t.pos_m)?;
+            finite(kind, &t.vel_m_s)?;
+            finite(kind, &[t.radius_m])?;
             put(&t.tick.to_le_bytes());
             put(&t.target.to_le_bytes());
             put(&[t.event, t.shape, 0, 0]);
@@ -229,7 +231,7 @@ pub(crate) fn encode_fixed(rec: &Record, out: &mut Vec<u8>) -> Result<(), Encode
             put(&t.radius_m.to_le_bytes());
         }
         Record::SimShot(s) => {
-            finite(kind, &rec.floats())?;
+            finite(kind, &[s.ang_err_rad, s.d_yaw_rad, s.d_pitch_rad])?;
             put(&s.tick.to_le_bytes());
             put(&s.t_ns.0.to_le_bytes());
             put(&some_or(s.target, u32::MAX, kind, "Some(u32::MAX) target")?.to_le_bytes());
@@ -293,19 +295,25 @@ pub(crate) fn annotation_len(a: &Annotation) -> usize {
 }
 
 /// The commit payload: 32 + 8n bytes.
-pub(crate) fn encode_commit(c: &Commit) -> Vec<u8> {
-    let mut out = Vec::with_capacity(32 + 8 * c.sources.len());
-    out.extend_from_slice(&c.t_ns.0.to_le_bytes());
-    out.extend_from_slice(&c.tick.unwrap_or(u64::MAX).to_le_bytes());
-    out.extend_from_slice(&c.frame.unwrap_or(u64::MAX).to_le_bytes());
-    out.extend_from_slice(&(c.sources.len() as u32).to_le_bytes());
+pub(crate) fn encode_commit(
+    t_ns: Nanos,
+    tick: Option<u64>,
+    frame: Option<u64>,
+    sources: impl ExactSizeIterator<Item = (SourceId, u32)>,
+    out: &mut Vec<u8>,
+) {
+    out.clear();
+    out.reserve(32 + 8 * sources.len());
+    out.extend_from_slice(&t_ns.0.to_le_bytes());
+    out.extend_from_slice(&tick.unwrap_or(u64::MAX).to_le_bytes());
+    out.extend_from_slice(&frame.unwrap_or(u64::MAX).to_le_bytes());
+    out.extend_from_slice(&(sources.len() as u32).to_le_bytes());
     out.extend_from_slice(&[0; 4]);
-    for &(source, last_seq) in &c.sources {
+    for (source, last_seq) in sources {
         out.extend_from_slice(&source.to_le_bytes());
         out.extend_from_slice(&[0; 2]);
         out.extend_from_slice(&last_seq.to_le_bytes());
     }
-    out
 }
 
 /// A JSON object, padded with spaces to a multiple of 8.

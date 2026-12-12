@@ -1,0 +1,58 @@
+[package]
+name = "kf-input"
+description = "KineForge input capture: per-platform raw mouse backends, wait-free per-source rings with sequence-based loss accounting, and the intake that turns them into log records."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Not `workspace = true`: OS APIs need FFI. Unsafe is denied here and allowed
+# only in the OS boundary modules (windows.rs, macos.rs, linux/evdev.rs,
+# and the optional odd/linux.rs). kf-dirgain-oracle uses separate C FFI.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kf_canary)"] }
+
+[lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+kf-core = { path = "../kf-core", features = ["serde"] }
+kf-telemetry = { path = "../kf-telemetry" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+odd-hid = ["dep:kf-dirgain"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+kf-dirgain = { path = "../kf-dirgain", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "time"] }
+x11rb = { version = "0.14", features = ["randr", "sync", "xinput"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "alloc", "CFArray", "CFData", "CFDate", "CFDictionary", "CFNumber", "CFRunLoop", "CFSet", "CFString",
+] }
+objc2-io-kit = { version = "0.3", default-features = false, features = ["hid", "hidsystem"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Document", "Element", "EventTarget", "Navigator", "Window"] }

@@ -10,7 +10,7 @@
 #![no_std]
 
 mod engine;
-mod hid;
+pub mod hid;
 mod profile;
 
 pub use engine::{Engine, compute_scale_q16_16};

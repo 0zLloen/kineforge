@@ -1,0 +1,31 @@
+# KineForge: lets the user at the active desktop session read the evdev node of
+# one mouse (kf-input `EvdevCapture`). Installing it is the user's decision;
+# KineForge never changes permissions itself:
+#
+#   install as /etc/udev/rules.d/71-kineforge-mouse.rules, then run
+#   `udevadm control --reload` as root and reconnect the mouse.
+#
+# What it grants: TAG+="uaccess" makes logind put an ACL for the active local
+# user on the matching nodes, and take it away when the session ends or goes
+# into the background. No MODE and no GROUP: other users and services gain
+# nothing, and nobody has to join the `input` group (which would open every
+# keyboard). While it applies, every program of that user can open the matching
+# nodes: see this mouse's motion and buttons, and write to it (which injects
+# events; a uaccess ACL is read/write). KineForge opens it read-only.
+#
+# Keyboards, and mice that also send keys, are excluded: a node must be
+# classified as a mouse, and neither as a full keyboard (ID_INPUT_KEYBOARD) nor
+# as having any keyboard or media key (ID_INPUT_KEY: a mouse with macro keys; both
+# from 60-input-id.rules). For the real mouse it must also be USB interface 00;
+# the receiver's interface 01 carries its keyboard collection. kf-input opens no
+# node with such a key either, and checks that itself.
+#
+# The name matters: after 60-input-id.rules and 60-persistent-input.rules (which
+# set the ID_* properties) and before 73-seat-late.rules (which acts on the
+# uaccess tag).
+
+# Glorious Series One PRO, wireless receiver: the mouse interface.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="258a", ATTRS{idProduct}=="2031", ENV{ID_USB_INTERFACE_NUM}=="00", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_KEY}!="1", ENV{ID_INPUT_KEYBOARD}!="1", TAG+="uaccess"
+
+# KineForge's own uinput test mouse (EXPERIMENT_PLAN.md E1).
+SUBSYSTEM=="input", KERNEL=="event*", DEVPATH=="/devices/virtual/input/*", ATTRS{name}=="KineForge test mouse*", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_KEY}!="1", ENV{ID_INPUT_KEYBOARD}!="1", TAG+="uaccess"

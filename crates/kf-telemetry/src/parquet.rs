@@ -24,7 +24,7 @@
 //! (or 64 MiB of strings) before writing them as one row group.
 
 use crate::Kind;
-use crate::kfz::DERIVED_TABLES;
+use crate::kfz::{ANALYSIS_TABLES, DERIVED_TABLES};
 use crate::reader::{GroupReader, ReadError};
 use crate::record::Record;
 use arrow_array::RecordBatch;
@@ -32,9 +32,8 @@ use arrow_array::builder::{
     ArrayBuilder, BooleanBuilder, Float64Builder, Int32Builder, Int64Builder, StringBuilder,
     UInt8Builder, UInt16Builder, UInt32Builder, UInt64Builder, make_builder,
 };
-use arrow_schema::DataType::{
-    self, Boolean, Float64, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Utf8,
-};
+pub use arrow_schema::DataType;
+use arrow_schema::DataType::{Boolean, Float64, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Utf8};
 use arrow_schema::{Field, Schema, SchemaRef};
 use kf_core::{Nanos, SourceId};
 use parquet::arrow::ArrowWriter;
@@ -54,7 +53,8 @@ const ROW_GROUP_TEXT_BYTES: usize = 64 << 20;
 /// `algorithm` metadata value.
 pub const ALGORITHM: &str = "kf-telemetry/raw-reencode";
 
-type Columns = &'static [(&'static str, DataType, bool)];
+/// Names, Arrow types and nullability of a table's columns.
+pub type Columns = &'static [(&'static str, DataType, bool)];
 
 /// Name, type and nullability of every column, in [`DERIVED_TABLES`] order.
 const COLUMNS: [Columns; 12] = [
@@ -176,7 +176,7 @@ const COLUMNS: [Columns; 12] = [
 ];
 
 /// One cell; `None` is null.
-enum V {
+pub enum Cell {
     I64(Option<i64>),
     U64(Option<u64>),
     I32(Option<i32>),
@@ -190,42 +190,42 @@ enum V {
 
 macro_rules! cell_from {
     ($($t:ty => $v:ident),*) => {$(
-        impl From<$t> for V {
-            fn from(x: $t) -> V { V::$v(Some(x)) }
+        impl From<$t> for Cell {
+            fn from(x: $t) -> Cell { Cell::$v(Some(x)) }
         }
-        impl From<Option<$t>> for V {
-            fn from(x: Option<$t>) -> V { V::$v(x) }
+        impl From<Option<$t>> for Cell {
+            fn from(x: Option<$t>) -> Cell { Cell::$v(x) }
         }
     )*};
 }
 cell_from!(i64 => I64, u64 => U64, i32 => I32, u32 => U32, u16 => U16, u8 => U8, f64 => F64,
     bool => Bool, String => Str);
 
-impl From<Nanos> for V {
-    fn from(t: Nanos) -> V {
-        V::I64(Some(t.0))
+impl From<Nanos> for Cell {
+    fn from(t: Nanos) -> Cell {
+        Cell::I64(Some(t.0))
     }
 }
 
-impl From<Option<Nanos>> for V {
-    fn from(t: Option<Nanos>) -> V {
-        V::I64(t.map(|t| t.0))
+impl From<Option<Nanos>> for Cell {
+    fn from(t: Option<Nanos>) -> Cell {
+        Cell::I64(t.map(|t| t.0))
     }
 }
 
-impl From<&str> for V {
-    fn from(s: &str) -> V {
-        V::Str(Some(s.to_owned()))
+impl From<&str> for Cell {
+    fn from(s: &str) -> Cell {
+        Cell::Str(Some(s.to_owned()))
     }
 }
 
 macro_rules! cells {
-    ($($x:expr),* $(,)?) => { vec![$(V::from($x)),*] };
+    ($($x:expr),* $(,)?) => { vec![$(Cell::from($x)),*] };
 }
 
 /// The table and cells of a record that has a derived row.
 // ponytail: one Vec per row; reuse a row buffer if export time ever matters.
-fn row(rec: &Record) -> Option<(&'static str, Vec<V>)> {
+fn row(rec: &Record) -> Option<(&'static str, Vec<Cell>)> {
     Some(match rec {
         Record::Motion(m) => (
             "input_motion",
@@ -241,9 +241,9 @@ fn row(rec: &Record) -> Option<(&'static str, Vec<V>)> {
                 b.source,
                 b.button,
                 b.state,
-                V::I32(None),
-                V::I32(None),
-                V::U16(None)
+                Cell::I32(None),
+                Cell::I32(None),
+                Cell::U16(None)
             ],
         ),
         Record::Wheel(w) => (
@@ -254,8 +254,8 @@ fn row(rec: &Record) -> Option<(&'static str, Vec<V>)> {
                 w.src_ts_ns,
                 w.seq,
                 w.source,
-                V::U8(None),
-                V::U8(None),
+                Cell::U8(None),
+                Cell::U8(None),
                 w.dv,
                 w.dh,
                 w.flags
@@ -353,22 +353,22 @@ fn row(rec: &Record) -> Option<(&'static str, Vec<V>)> {
 }
 
 /// Appends a cell to the builder of its column.
-fn append(b: &mut dyn ArrayBuilder, v: V) {
+fn append(b: &mut dyn ArrayBuilder, v: Cell) {
     fn get<B: 'static>(b: &mut dyn ArrayBuilder) -> &mut B {
         b.as_any_mut()
             .downcast_mut()
             .expect("cell type matches the column type")
     }
     match v {
-        V::I64(x) => get::<Int64Builder>(b).append_option(x),
-        V::U64(x) => get::<UInt64Builder>(b).append_option(x),
-        V::I32(x) => get::<Int32Builder>(b).append_option(x),
-        V::U32(x) => get::<UInt32Builder>(b).append_option(x),
-        V::U16(x) => get::<UInt16Builder>(b).append_option(x),
-        V::U8(x) => get::<UInt8Builder>(b).append_option(x),
-        V::F64(x) => get::<Float64Builder>(b).append_option(x),
-        V::Bool(x) => get::<BooleanBuilder>(b).append_option(x),
-        V::Str(x) => get::<StringBuilder>(b).append_option(x),
+        Cell::I64(x) => get::<Int64Builder>(b).append_option(x),
+        Cell::U64(x) => get::<UInt64Builder>(b).append_option(x),
+        Cell::I32(x) => get::<Int32Builder>(b).append_option(x),
+        Cell::U32(x) => get::<UInt32Builder>(b).append_option(x),
+        Cell::U16(x) => get::<UInt16Builder>(b).append_option(x),
+        Cell::U8(x) => get::<UInt8Builder>(b).append_option(x),
+        Cell::F64(x) => get::<Float64Builder>(b).append_option(x),
+        Cell::Bool(x) => get::<BooleanBuilder>(b).append_option(x),
+        Cell::Str(x) => get::<StringBuilder>(b).append_option(x),
     }
 }
 
@@ -413,10 +413,10 @@ impl<W: Write + Send> Table<W> {
     }
 
     /// Appends a row; true when the row group is full.
-    fn push(&mut self, cells: Vec<V>) -> bool {
+    fn push(&mut self, cells: Vec<Cell>) -> bool {
         debug_assert_eq!(cells.len(), self.cols.len(), "{}", self.name);
         for (b, v) in self.cols.iter_mut().zip(cells) {
-            if let V::Str(Some(s)) = &v {
+            if let Cell::Str(Some(s)) = &v {
                 self.pending_text += s.len();
             }
             append(b.as_mut(), v);
@@ -465,8 +465,120 @@ impl<W: Write + Send> Table<W> {
     }
 }
 
+impl From<Option<&str>> for Cell {
+    fn from(s: Option<&str>) -> Self {
+        Self::Str(s.map(str::to_owned))
+    }
+}
+
+impl Cell {
+    fn data_type(&self) -> DataType {
+        match self {
+            Self::I64(_) => Int64,
+            Self::U64(_) => UInt64,
+            Self::I32(_) => Int32,
+            Self::U32(_) => UInt32,
+            Self::U16(_) => UInt16,
+            Self::U8(_) => UInt8,
+            Self::F64(_) => Float64,
+            Self::Bool(_) => Boolean,
+            Self::Str(_) => Utf8,
+        }
+    }
+}
+
 fn kv(key: &str, value: &str) -> KeyValue {
     KeyValue::new(key.to_owned(), value.to_owned())
+}
+
+fn writer_properties(
+    identity: &str,
+    algorithm: &str,
+    version: u32,
+    params: &str,
+) -> WriterProperties {
+    WriterProperties::builder()
+        .set_compression(Compression::ZSTD(ZstdLevel::default()))
+        .set_key_value_metadata(Some(vec![
+            kv("kineforge.format_version", "1"),
+            kv("session_identity_sha256", identity),
+            kv("algorithm", algorithm),
+            kv("algorithm_version", &version.to_string()),
+            kv("params", params),
+        ]))
+        .build()
+}
+
+/// The session and algorithm information written into a computed table.
+pub struct AnalysisProvenance<'a> {
+    pub session_identity_sha256: &'a str,
+    pub algorithm: &'a str,
+    pub algorithm_version: u32,
+    pub params: &'a Value,
+}
+
+/// Writes one computed analysis table. Missing values use Parquet nulls, and
+/// empty inputs produce a zero-row table with the declared schema and provenance.
+pub fn export_analysis<W, F>(
+    name: &'static str,
+    columns: Columns,
+    rows: impl IntoIterator<Item = Vec<Cell>>,
+    provenance: &AnalysisProvenance<'_>,
+    mut create: F,
+) -> io::Result<Exported<W>>
+where
+    W: Write + Send,
+    F: FnMut(&str) -> io::Result<W>,
+{
+    if !ANALYSIS_TABLES.contains(&name)
+        || columns.is_empty()
+        || columns.iter().any(|(_, kind, _)| {
+            !matches!(
+                kind,
+                Int64 | UInt64 | Int32 | UInt32 | UInt16 | UInt8 | Float64 | Boolean | Utf8
+            )
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid analysis table schema",
+        ));
+    }
+    let props = writer_properties(
+        provenance.session_identity_sha256,
+        provenance.algorithm,
+        provenance.algorithm_version,
+        &provenance.params.to_string(),
+    );
+    let mut table = Table::new(name, columns);
+    for row in rows {
+        if row.len() != columns.len()
+            || row
+                .iter()
+                .zip(columns)
+                .any(|(cell, (_, kind, _))| cell.data_type() != *kind)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "analysis row does not match the table schema",
+            ));
+        }
+        if table.push(row) {
+            table.flush(&mut create, &props)?;
+        }
+    }
+    table.flush(&mut create, &props)?;
+    let mut out = match table.out {
+        Some(out) => out,
+        None => ArrowWriter::try_new(create(name)?, table.schema, Some(props))
+            .map_err(io::Error::other)?,
+    };
+    out.append_key_value_metadata(kv("evidence_class", "derived"));
+    Ok(Exported {
+        table: name,
+        rows: table.rows,
+        out: out.into_inner().map_err(io::Error::other)?,
+    })
 }
 
 /// Exports the committed records of `log` (DATA_SPECIFICATION.md §5.4:
@@ -491,16 +603,7 @@ where
         e => io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
     };
     let mut groups = GroupReader::new(log).map_err(as_io)?;
-    let props = WriterProperties::builder()
-        .set_compression(Compression::ZSTD(ZstdLevel::default()))
-        .set_key_value_metadata(Some(vec![
-            kv("kineforge.format_version", "1"),
-            kv("session_identity_sha256", identity_sha256),
-            kv("algorithm", ALGORITHM),
-            kv("algorithm_version", "1"),
-            kv("params", "{}"),
-        ]))
-        .build();
+    let props = writer_properties(identity_sha256, ALGORITHM, 1, "{}");
     let mut tables: Vec<Table<W>> = DERIVED_TABLES
         .iter()
         .zip(COLUMNS)

@@ -1,7 +1,7 @@
 # EXPERIMENT_PLAN — KineForge
 
-Status: research-phase plan, 2026-11-13. Nothing here has been run yet. Every
-experiment states what it can and cannot establish. Results are recorded in the
+Status: research-phase plan, 2026-11-13; results so far are noted under their
+experiment (E0 pilot and E1, 2026-12-02). Every experiment states what it can and cannot establish. Results are recorded in the
 telemetry format of [DATA_SPECIFICATION.md](DATA_SPECIFICATION.md) with
 data provenance per DATA_SPECIFICATION.md §3 (`input_level`, `evidence_class`); claims and constants derived from results carry a `claim_status` (§0.2).
 
@@ -33,7 +33,7 @@ The upper-case labels are display forms; the values in parentheses are the on-di
 
 ### 0.3 Common controls
 
-- Record the full environment block (OS build, compositor/session type, browser version, GPU + driver, refresh rate, mouse model + firmware + CPI + polling rate, OS pointer acceleration state) in the session manifest. Experiments without it are not admissible.
+- Record the full environment block (OS build, compositor/session type, browser version, GPU + driver, refresh rate, mouse model + firmware + CPI + polling rate, OS pointer acceleration state) in the session manifest. Admissibility requires a complete environment block, subject to the firmware-version exception documented under E0.
 - OS pointer acceleration off (Windows EPP off; libinput `flat`; macOS acceleration cannot be fully disabled through public UI — record the value of `com.apple.mouse.scaling`), unless the experiment is *about* acceleration.
 - Seeded RNG for every stimulus sequence; the seed is in the manifest.
 - Warm-up block excluded from analysis; block order counterbalanced (ABBA or Latin square).
@@ -45,14 +45,77 @@ The upper-case labels are display forms; the values in parentheses are the on-di
 
 **Question.** For each capture path, what is the timestamp's clock domain, resolution, monotonicity, and offset to the app's monotonic clock?
 
+**Firmware-version exception (2026-12-11).** For E0 clock characterisation
+with the Glorious Series One PRO Wireless on H1, the exact firmware version
+may be recorded as unknown. Record what is known about the firmware and its
+configuration in the environment block.
+
 **Procedure.**
 1. For each source (evdev `input_event.time`, Raw Input + QPC-at-receipt, Wayland `utime`, macOS `mach_absolute_time`/`NSEvent.timestamp`, browser `event.timeStamp`, `performance.now()` in handler, app `Instant::now()` at dequeue), collect ≥100 000 events while moving the mouse continuously at max polling rate.
 2. Compute: smallest non-zero Δt (resolution), histogram of Δt (should show polling period, e.g. 1.0 ms / 0.125 ms), count of non-monotonic pairs, offset and drift between source timestamp and app clock (linear regression, residual SD).
 3. Browser: repeat with and without cross-origin isolation (COOP/COEP) to observe timer coarsening.
 
-**Output.** Per-path `ClockDomain` record (resolution_ns, jitter SD, drift ppm) stored as a fixture; this populates the clock-domain fields `resolution_ns`, `offset_uncertainty_ns` and `drift_ppm` (DATA_SPECIFICATION.md §2.1).
+**Output.** Per-path fixture (`kf-cli capture clock`): statistics per source (resolution, jitter SD, drift ppm, reversals) next to the `ClockDomain`s the session declared; this populates the clock-domain fields `resolution_ns`, `offset_uncertainty_ns` and `drift_ppm` (DATA_SPECIFICATION.md §2.1).
 
 **Limits.** No path exposes the device's own report-generation time; the earliest timestamp is host-side receipt (kernel or OS). USB polling quantisation (≤1 ms at 1 kHz, ≤125 µs at 8 kHz) is an irreducible floor on knowing *when* motion happened.
+
+---
+
+**Pilot (H1, X11 and hidraw, one real mouse, 120 s, 2026-12-02;
+`requires_further_validation`).** One run, not admissible (§0.3): the header
+lacks firmware, GPU and mouse model, and pointer acceleration was on
+(`adaptive`, speed 0). Declared: 800 CPI, 1000 Hz. Both sources are normal
+priority; no gaps, no seqs lost, no receipt stamp runs backwards.
+
+| | X11 (`XI_RawMotion`) | hidraw |
+|---|---|---|
+| Motion events | 114 837 | 114 831 |
+| Receipt steps of 0.8–1.2 ms | 94.5 % | 98.9 % |
+| Source stamps | 1 ms steps; drift 0.15 ppm against the session clock, residual SD 0.34 ms | none |
+
+Over the shared events, X11 dequeues an event 0.05 ms after hidraw (median; p99
+0.82 ms, min −2.4 ms, max 9.2 ms; computed from the bundle with
+`tools/read_kflog.py`). Hidraw's steps fit the declared 1000 Hz.
+
+**Formal runs (H1, X11 and hidraw, one real mouse, 2 × 120 s, 2026-12-03 and
+2026-12-11; `requires_further_validation`).** Pointer acceleration `flat` on
+the mouse (set with `xinput` for each run and restored after it), 800 CPI,
+1000 Hz, mouse model and GPU declared, firmware declared as "stock, version
+unknown" in both manifests. The operator recalls either stock firmware or
+stock firmware with Open Directional DPI installed but inactive in both runs.
+The unknown version is covered by the E0 exception above. Run 1: kernel
+7.0.0-43, NVIDIA 580.178.04; run 2: 7.0.0-44, 580.196.07. Both sources are
+normal priority; no gaps, no seqs lost, no receipt or source stamp runs
+backwards. Each run has fewer than the 100 000 events of step 1. In run 1,
+`xinput` checks before and after the recording (outside the bundle) show which
+device was flat. The header listed `flat` and `adaptive` without devices.
+From run 2 on, each X11 source's declaration carries its device's setting
+(DATA_SPECIFICATION.md §3).
+
+| | Run 1 X11 | Run 1 hidraw | Run 2 X11 | Run 2 hidraw |
+|---|---|---|---|---|
+| Motion events | 82 127 | 82 151 | 60 161 | 60 172 |
+| Receipt steps of 0.8–1.2 ms | 90.6 % | 94.3 % | 93.0 % | 93.9 % |
+| Source stamps: drift, residual SD | −0.76 ppm, 0.77 ms | none | −1.54 ppm, 0.31 ms | none |
+
+Fewer steps fall near 1 ms than in the pilot: these runs hold slow motion and
+still pauses (the mouse sends nothing while it does not move; 45 and 40 hidraw
+steps over 100 ms). X11 dequeues an event after hidraw by (over the events both
+hold, from `tools/read_kflog.py`):
+
+| | median | p99 | p99.9 | min | max | over 2 ms |
+|---|---|---|---|---|---|---|
+| Run 1 | 0.045 ms | 3.4 ms | 9.5 ms | −1.0 ms | 24.0 ms | 1 240 |
+| Run 2 | 0.048 ms | 0.19 ms | 2.1 ms | −2.3 ms | 6.3 ms | 65 |
+
+In run 1 the late events went with speed (per second, r = 0.65 between counts/ms
+and events over 2 ms; 990 of the 1 240 fell in 74–110 s, at 9.9 counts/ms on
+average against 3.5 before); in run 2 they did not (r = 0.10). The cause is not
+established. Button events (12 per path and run): X11 got them within 0.17 ms
+of hidraw except two in run 1 (4.5 and 25.1 ms late); in run 2 every release
+was 12.0–12.1 ms late and every press within 0.13 ms. That fits libinput's
+"spurious" button debouncing, which delays releases once it has seen a faulty
+press–release sequence (libinput documentation); not confirmed here.
 
 ---
 
@@ -62,7 +125,7 @@ The upper-case labels are display forms; the values in parentheses are the on-di
 
 **Sources of known motion (in order of trust).**
 1. **Programmable hardware**: a microcontroller enumerating as a USB HID mouse (e.g. RP2040/nRF52840 running a small TinyUSB/QMK/Zephyr sketch — Open Directional DPI already targets QMK and Zephyr) replaying a scripted count sequence at a fixed report rate. This is the only source that exercises the full USB→OS path with known ground truth.
-2. **Passive L1 tap of a real mouse**: Linux hidraw (reading does not take the mouse from the OS). **Available on this machine now**: `/dev/hidraw2` (Glorious receiver mouse interface) is readable via the existing udev rule.
+2. **Passive L1 tap of a real mouse**: Linux hidraw (reading does not take the mouse from the OS). **Available on this machine now**: the Glorious receiver's mouse interface (found by its report descriptor; node numbers move) is readable via the existing udev rule.
 3. **Kernel virtual device**: Linux `uinput` — the user already has read/write access to `/dev/uinput` through an ACL. Exercises evdev→libinput→X11/Wayland→browser, but not USB.
 4. **OS injection**: Windows `SendInput`, macOS `CGEventPost`. Injected events take different paths from hardware events and are flagged by the OS; label them `injected_test_stream` and treat results as indicative only.
 
@@ -70,14 +133,52 @@ The upper-case labels are display forms; the values in parentheses are the on-di
 
 **Metrics.** Cumulative count error, per-event scaling factor (fit), fraction of events coalesced, max reorder distance, dropped events, sub-count fractional residue (browsers may report fractional movement on scaled displays).
 
-**Expected outcomes to confirm or refute** (predicted from source code; not yet measured):
+**Expected outcomes to confirm or refute** (predicted from source code; measured so far: see the results below):
 - evdev and Xorg `XI_RawMotion` (libinput unaccelerated, which is documented as device units, not DPI-normalised) equal HID counts per report; all-zero reports are absent from evdev.
 - Windows Raw Input relative packets equal HID counts one-to-one in the foreground; background listeners are coalesced on Windows 11.
 - Browser `movementX` on Linux is accelerated (adaptive profile here) — the ratio to HID counts rises with speed; under unadjusted lock on Windows it equals `lLastX`.
 
-**Analysis: dual-source ratio test.** Over sliding windows compute r = Σ|Δ_test| / Σ|Δ_L1| and regress r on L1 speed: r ≡ 1 clean; constant r ≠ 1 linear scaling (DPR, surface scale); r rising with speed = acceleration; equal sums with per-event mismatch = coalescing/resampling; missing sums = drops. Add quantisation fingerprints (non-integer values from an integer source ⇒ scaling; µs timestamps ≡ 0 mod 1000 ⇒ ms source).
+**Analysis: dual-source ratio test.** Over sliding windows compute r = Σ|Δ_test| / Σ|Δ_L1| with |Δ| = |dx| + |dy| (the Euclidean length would shrink most at low speed and look like acceleration; coalescing keeps the L1 sum unless an axis reverses inside one event) and regress r on L1 speed and on its inverse (a gain that levels off is linear in 1/speed). All-zero reports are left out on both sides: r ≡ 1 clean; constant r ≠ 1 linear scaling (DPR, surface scale); r rising with speed = acceleration; equal sums with per-event mismatch = coalescing/resampling; missing sums = drops, also before the tested stream starts or after it stops. Streams that differ only within the first or last 100 ms are no loss, and a recording that itself lost events (sequence holes; gaps other than a device removed after the motion, of any source of the two backends) decides nothing unless the event sequences are equal anyway. The values cannot tell a path that shrinks one-count reports to fewer one-count reports from one that drops some: it reads as drops. Add quantisation fingerprints (non-integer values from an integer source ⇒ scaling; µs timestamps ≡ 0 mod 1000 ⇒ ms source).
 
 **Limits.** Firmware-side processing (angle snapping, smoothing, lift-off, motion sync, sensor DPI quantisation) happens before any host path and is invisible to it; only an instrumented firmware can observe it.
+
+---
+
+**Results so far (H1, X11 path with the uinput test mouse, 2026-12-02).** A
+virtual mouse (motion only, detached from the master pointer and re-verified
+before every pattern) emitted 8 seeded patterns (unit steps, ±127 reports,
+diagonals, a sinusoid, a random walk, bursts at 125/500/1000 Hz): 5 323 of
+5 323 reports arrived through `XI_RawMotion`, every per-report value equal,
+cumulative error 0 on both axes; a floating device’s raw motion is delivered
+to a root selection. hidraw, evdev and a real mouse are not covered by this
+run (uinput never reaches hidraw).
+
+**Pilot (H1, X11 against hidraw, one real mouse, 120 s, 2026-12-02;
+`requires_further_validation`).** The run of the E0 pilot, with its limits.
+Verdict `clean`, no caveats: r is 0.9999989 over all windows used, at 1.0–7.7
+counts/ms (faster motion is not covered). The 114 830 events that both captures
+hold are equal in order and value (570 122 counts of path, checked again with
+`tools/read_kflog.py`); X11 has 7 more before hidraw's first event, and hidraw
+has 1 more after X11's last. The adaptive profile was on and did not show
+in raw motion at these speeds. Evdev, flat acceleration and faster motion were
+not part of it (see the formal runs below).
+
+**Formal runs (H1, X11 against hidraw, the E0 formal runs;
+`requires_further_validation`).** Verdict `clean`
+both times, no caveats: r is 1.0000003 over 1 058 windows at 0.20–25.4
+counts/ms (run 1) and 1.0000005 over 760 windows at 0.21–22.3 counts/ms (run 2),
+with no trend in speed (r² ≤ 0.0007). Leaving out hidraw's all-zero reports
+(one record per report, DATA_SPECIFICATION.md §3: 24 in run 1, 8 of them with a
+button change; 11 in run 2, all with one), X11 and hidraw hold the same events
+in the same order with the same values from first to last: 82 127 and 60 161
+events, 621 182 and 427 666 counts of path, equal net counts on both axes
+(checked with `tools/read_kflog.py`). The 12 button events of each run are the
+same in both paths (order, button, state). Run 2's X11 declarations say
+`flat`, speed 0 for the mouse's source and `adaptive` for the keyboard's
+pointer. Run 2 also holds one 179-count report, right after an 83-count one,
+between reports of 4–5 counts, in both paths alike: a jump in what the device
+sent, not a capture error. Still open: evdev, the browser, Windows, macOS, and
+the firmware version.
 
 ---
 
@@ -148,7 +249,48 @@ The upper-case labels are display forms; the values in parentheses are the on-di
 
 **Designs.**
 - **Flick (discrete pointing).** Targets at controlled angular distances D and angular widths W, directions drawn from a balanced set (e.g. 16 or 24 directions × distances), order seeded. Metrics: movement time, reaction time (stimulus onset → first movement above threshold), endpoint error (signed, along and across the movement axis), overshoot, number of submovements, Fitts throughput with effective width W_e = 4.133·SD_endpoints (ISO 9241-411 practice; Soukoreff & MacKenzie 2004).
-- **Tracking (continuous).** Target trajectories from seeded smooth noise (sum of sinusoids with non-harmonic frequencies, so the human cannot learn the period) at controlled speed spectra. Metrics: RMS angular error, time-on-target, lag via cross-correlation, gain/phase per frequency.
+
+  **Static-flick trajectory report.** Replay samples the aim after each
+  applied motion. The analysis window is the appearance of an isolated
+  target through its first shot. The detector marks onset at the first
+  sample at least 0.2° from the spawn aim with estimated segment speed at
+  least 20°/s, using intervals bounded to 0.125–10 ms. Movement time runs
+  from onset to shot. Overshoot is the maximum distance past the target's
+  centre along the spawn-to-target great circle. A qualifying bout after
+  30 ms of quiet or a confirmed along-axis reversal of at least 0.2° counts
+  as one corrective burst. The thresholds define this report's operational
+  measurements. The timing origin is simulated target appearance. Physical
+  stimulus timing has its own measurement procedure. [First-person movement segmentation study](https://arxiv.org/html/2203.12050)
+
+  **Static-flick Fitts throughput.** Use the first shot associated with an
+  isolated target, including misses, if the endpoint and a positive verified
+  onset-to-shot time are available. The effective amplitude is the mean of
+  the spawn-to-target angle plus signed along-axis endpoint error. Effective
+  width is `4.133 × sample SD(along error)`. Divide
+  `log₂(1 + effective amplitude / effective width)` by mean movement time in
+  seconds. Report a null rate below three samples, for effective widths at or
+  below 10⁻¹² rad, or for nonpositive mean amplitude. This is a descriptive
+  estimate across the session's mix of target widths and distances. A
+  controlled Fitts experiment estimates each amplitude/width condition
+  separately. [Fitts throughput method](https://www.yorku.ca/mack/ijhcs2004.html)
+
+  **Directional bias.** Group each target's first shot with a measurable
+  endpoint into eight 45° sectors centred on the camera's right, up-right,
+  up, up-left, left, down-left, down, and down-right directions at spawn.
+  Each sector reports signed means and two-sided 95% Student t intervals for
+  along- and across-axis error. The intervals use sample variance and require
+  two observations. They assume independent observations within each sector
+  and apply to one axis and sector at a time. [Student t interval for a mean](https://www.itl.nist.gov/div898/handbook/eda/section3/eda352.htm)
+- **Tracking (continuous).** Smooth pursuit uses a seeded sum of sinusoids.
+  Reactive pursuit joins seeded waypoints at fixed intervals. The report uses
+  verified simulation ticks with a live target to compute RMS angular error
+  and time on target. It omits ticks from frames with input loss or capped
+  catch-up. Lag maximizes normalized target/aim direction correlation over
+  ±500 ms, using samples at up to 100 Hz and at least 50 valid pairs. Each
+  uninterrupted path is centred separately so changes between paths do not
+  create a lag signal. Positive lag means the aim follows the target on the
+  simulation clock. Spectral gain and phase are follow-up research metrics.
+  [Tracking lag method](https://pmc.ncbi.nlm.nih.gov/articles/PMC6286357/)
 - **Switching / reactive.** Target jumps at random times; metric: reaction time, re-acquisition time.
 - **Dynamic flick (moving targets).** Seeded target speed and velocity direction relative to the flick vector (toward / away / tangential); metrics: endpoint error relative to the target at click time, signed lead/lag along target velocity, time-to-hit vs speed. Target velocity is an explicit factor.
 
@@ -166,7 +308,7 @@ The upper-case labels are display forms; the values in parentheses are the on-di
 **Validity rule (normative).** Fitting a directional-gain profile and exporting it to firmware is allowed only from `device_report`, `os_raw_counts`, `os_unaccelerated` with acceleration verified absent, or `browser_locked_unadjusted` sources. Sources with a constant unit scale (DIP, DPR, unverified macOS units) are allowed only with mean-preserving normalisation and the scale recorded. **`browser_locked` (accelerated — every Linux browser) is never used for fitting**: acceleration makes gain speed-dependent, and flick speed varies with distance and direction, so acceleration would be fitted as directional error. Such data may be shown as indicative only; profile export is refused (`kf-calib`).
 
 **Procedure.**
-0. **Validity check (runnable on this machine now):** record the same flick session simultaneously from `hidraw2` (L1) and from Chromium/Firefox Pointer Lock (accelerated); fit both; compare the profiles. The difference quantifies the error an accelerated stream would introduce.
+0. **Validity check (runnable on this machine now):** record the same flick session simultaneously from hidraw (L1) and from Chromium/Firefox Pointer Lock (accelerated); fit both; compare the profiles. The difference quantifies the error an accelerated stream would introduce.
 1. Collect flick/tracking data with gain curve off; fit the directional gain model (Open Directional DPI's procedure — see OPEN_DIRECTIONAL_DPI_AUDIT.md) per participant.
 2. **Retrospective check**: hold out 30 % of trials; check that the fitted curve reduces direction-dependent systematic endpoint bias on held-out data (computed by re-applying gain to recorded counts — valid only for the open-loop part of a movement, because the human would have corrected differently; state this).
 3. **Prospective check**: new sessions with curve on vs off (blinded order where possible); compare direction-dependent bias and overall throughput.
@@ -206,8 +348,8 @@ hardware or an OS not available here.
 
 | ID | Question | Tag |
 |---|---|---|
-| **X-L1** | Xorg `XI_RawMotion` raw values vs `hidraw2` counts, per report and in sum; X timestamps ms | local-now |
-| **X-L2** | acceleration contamination of cursor and browser paths vs `hidraw2` (adaptive profile active) | local-now |
+| **X-L1** | Xorg `XI_RawMotion` raw values vs hidraw counts, per report and in sum; X timestamps ms | local-now |
+| **X-L2** | acceleration contamination of cursor and browser paths vs hidraw (adaptive profile active) | local-now |
 | X-L3 | evdev timestamp = kernel flush time; hidraw-read vs evdev latency | perm |
 | X-L4 | evdev ring overflow (`SYN_DROPPED`) at 8 kHz under load | perm + hw |
 | X-L5 | Wayland `dx_unaccel` fidelity and `utime` base on GNOME/KDE/sway, fractional scales, Xwayland | hw (Wayland session) |
@@ -230,7 +372,7 @@ hardware or an OS not available here.
 | X-R1 | winit X11 `DeviceId` collapsing multiple mice | local-now (needs a second mouse) |
 | X-R2–X-R7 | winit RDP bug, SDL/winit CPU at 8 kHz, SDL X11 timestamp leak, SDL interpolation error, Wayland second queue on winit's display, winit `is_cursor_lock_raw` accuracy | mixed |
 | **X-B1** | `unadjustedMovement` rejected on Linux (Chromium 156, Firefox 159) | local-now |
-| **X-B2** | browser `movementX` vs `hidraw2` ratio vs speed | local-now |
+| **X-B2** | browser `movementX` vs hidraw ratio vs speed | local-now |
 | **X-B3** | DPR 1.25 (throwaway profiles with forced scale factor) | local-now |
 | **X-B4** | page zoom 200 % | local-now |
 | **X-B5** | event timestamp grids with/without COOP/COEP | local-now |
@@ -241,8 +383,25 @@ hardware or an OS not available here.
 | X-B10 | macOS browser unadjusted units vs IOHID | hw |
 | **X-B11** | `pointerrawupdate` vs `pointermove` delivery relative to rAF | local-now |
 
+### M8 browser mechanism checks on H1 (2026-12-11)
+
+The scripted browser probes used Chromium 158 and Playwright Firefox 153.
+Pointer Lock requests and keyboard gestures ran against an isolated virtual
+X server. Clock measurements used synthetic pointer-event timestamps and
+`performance.now()` with and without COOP/COEP. No real mouse stream was
+recorded. Run `node web/tests/experiments.mjs` for the headless variant.
+
+| Experiment | Chromium 158 | Firefox 153 |
+|---|---|---|
+| X-B1 — Pointer Lock | The unadjusted request returned `NotSupportedError`. The adjusted request acquired the lock. | The unadjusted request returned `NotSupportedError`. The adjusted request acquired the lock. |
+| X-B5 — Smallest observed positive timestamp/clock step without → with isolation | 100 → 5 µs | 1000 → 20 µs |
+| X-B7 — Native Escape and rapid re-lock | Immediate re-lock returned `SecurityError`. Re-lock succeeded at 1316 ms. A burst of rapid requests reached Chromium's limit (`NotAllowedError`). | Immediate re-lock and all 12 rapid adjusted requests succeeded. |
+
+These checks describe the tested browser configurations. The physical mouse
+fidelity, provenance and browser validation in M6 remain open.
+
 **Cheapest first pass (recommended):** one recording session on this machine
-with `hidraw2` as ground truth, run against `XI_RawMotion`, XI2 cursor motion
+with hidraw as ground truth, run against `XI_RawMotion`, XI2 cursor motion
 and Chromium/Firefox Pointer Lock (X-L1, X-L2, X-B1–X-B5, X-B11). It tests the predicted
 XI2-raw = counts identity, the browser acceleration curve under the adaptive
 profile, DPR/zoom scaling and browser timestamp grids — with no permission

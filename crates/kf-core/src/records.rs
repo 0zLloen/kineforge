@@ -191,6 +191,10 @@ pub mod annotation_code {
     pub const CONTEXT_LOST: u16 = 0x0104;
     pub const CONTEXT_RESTORED: u16 = 0x0105;
     pub const FRAME_DROP: u16 = 0x0106;
+    pub const POINTER_LOCK_ERROR: u16 = 0x0107;
+    pub const CAPTURE_ERROR: u16 = 0x0108;
+    /// A device that is present but not captured, with the reason.
+    pub const DEVICE_SKIPPED: u16 = 0x0109;
     pub const BLOCK_START: u16 = 0x0200;
     pub const BLOCK_END: u16 = 0x0201;
     pub const CONDITION: u16 = 0x0202;
@@ -284,6 +288,9 @@ mod tests {
                 CONTEXT_LOST,
                 CONTEXT_RESTORED,
                 FRAME_DROP,
+                POINTER_LOCK_ERROR,
+                CAPTURE_ERROR,
+                DEVICE_SKIPPED,
                 BLOCK_START,
                 BLOCK_END,
                 CONDITION,
@@ -292,8 +299,8 @@ mod tests {
                 USER_MARKER
             ],
             [
-                0x0100, 0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0200, 0x0201, 0x0202,
-                0x0203, 0x0204, 0x0F00
+                0x0100, 0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x0108, 0x0109,
+                0x0200, 0x0201, 0x0202, 0x0203, 0x0204, 0x0F00
             ]
         );
     }

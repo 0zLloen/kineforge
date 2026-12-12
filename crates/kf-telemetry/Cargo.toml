@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 kf-core = { path = "../kf-core", features = ["serde"] }
+kf-sim = { path = "../kf-sim", features = ["serde"], optional = true }
+kf-dirgain = { path = "../kf-dirgain", optional = true }
 crc32fast = "1.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -22,5 +24,6 @@ arrow-schema = { version = "60", optional = true }
 parquet = { version = "60", default-features = false, features = ["arrow", "zstd"], optional = true }
 
 [features]
+replay = ["dep:kf-sim", "dep:kf-dirgain"]
 # Parquet export of derived tables (native).
 parquet = ["dep:parquet", "dep:arrow-array", "dep:arrow-schema"]

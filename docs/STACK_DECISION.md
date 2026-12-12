@@ -1,8 +1,8 @@
 # STACK_DECISION — KineForge
 
 Date: 2026-11-14. Status: **stack and architecture approved 2026-11-22**; the
-open decisions in §6 items 2–8 are still pending. Nothing is installed or
-implemented yet. Evidence: [TECH_STACK_RESEARCH.md](TECH_STACK_RESEARCH.md),
+open decisions in §6 items 2, 4, 5, 7 and 8 are still pending (6: installed
+2026-11-22; 3: decided 2026-12-02). Evidence: [TECH_STACK_RESEARCH.md](TECH_STACK_RESEARCH.md),
 [WEB_PLATFORM_RESEARCH.md](WEB_PLATFORM_RESEARCH.md),
 [OPEN_DIRECTIONAL_DPI_AUDIT.md](OPEN_DIRECTIONAL_DPI_AUDIT.md). Decisive
 claims were adversarially re-verified against primary sources
@@ -19,7 +19,7 @@ claims were adversarially re-verified against primary sources
 | Window / event loop | **winit 0.30.x**, used for windows, surfaces, keyboard and focus — *not* as the research input source; isolated in one module for the 0.31 migration | SDL3 (web only via Emscripten, where wgpu loses WebGPU) |
 | Mouse input | **Own `kf-input` layer** with per-platform raw backends and OS timestamps (§4) | winit `DeviceEvent` as the measurement source (no timestamps; accelerated on macOS; high-poll issues on Windows) |
 | UI | **egui 0.37 + egui-wgpu + egui_plot**, same code native and web, rendered in the scene's wgpu pass | DOM/TS UI, Slint, iced, Dioxus, Xilem |
-| Math | **glam 0.34** — `f64` types in the deterministic core (scalar-only), `f32` SIMD only in the renderer; `libm =0.2.16` for transcendentals | nalgebra, ultraviolet |
+| Math | **glam 0.34** for `f32` presentation. The deterministic core uses explicit `f64` arrays and `libm =0.2.16` for transcendentals. | nalgebra, ultraviolet |
 | Collision | **Hand-written** ray–sphere/capsule/box tests (exact arithmetic) | parry3d, rapier |
 | RNG | **Own xoshiro256++ + samplers** (~40 lines, golden-value tests) | `rand`'s `StdRng`/`SmallRng`/distributions (no reproducibility guarantee) |
 | Directional gain | **`kf-dirgain`: `no_std` Rust port of Open Directional DPI**, C engine kept as oracle | C FFI (needs clang for every wasm build) |
@@ -124,7 +124,7 @@ unless it is an HID report (L1).
 | Platform | Default (no special permission) | Research mode (opt-in permission) | Ground-truth validator |
 |---|---|---|---|
 | **Windows** | Raw Input on a dedicated thread: message-only window, `GetRawInputBuffer` drain, QPC per drain (one `t_ns` for every packet of a drain; order within it from the per-source `seq`), absolute packets flagged, mouse-class filter drivers detected; owns the process-wide registration (winit device events set to `Never` first); `RIDEV_NOLEGACY` only while a trial holds the cursor (stops the high-poll legacy `WM_MOUSEMOVE` flood on winit's thread) → `os_raw_counts` | same; GameInput evaluated later for µs timestamps (X-W4) | USB capture (USBPcap/analyser) offline; hardware HID injector |
-| **Linux X11** | own Xlib/XCB connection selecting `XI_RawMotion` on the root window → `os_unaccelerated` (predicted to equal HID counts on Xorg+libinput with no rotation — unconfirmed until X-L1; ms server timestamps) | **evdev** with `EVIOCSCLOCKID(CLOCK_MONOTONIC)`, never grabbed → `os_raw_counts` with kernel µs timestamps | **hidraw** (L1) where the node is readable — already the case for the Glorious receiver here |
+| **Linux X11** | own Xlib/XCB connection selecting `XI_RawMotion` on the root window → `os_unaccelerated` (predicted to equal HID counts on Xorg+libinput with no rotation — unconfirmed until X-L1, a pilot and two formal runs agree (EXPERIMENT_PLAN E1); ms server timestamps) | **evdev** with `EVIOCSCLOCKID(CLOCK_MONOTONIC)`, never grabbed → `os_raw_counts` with kernel µs timestamps | **hidraw** (L1) where the node is readable — already the case for the Glorious receiver here |
 | **Linux Wayland** | relative-pointer `dx_unaccel` + `utime` on a second event queue of the window's `wl_display` if feasible (X-R6); otherwise the labelled `WinitRelativeFallback` source (winit's relative-pointer motion, receipt-only timestamps, no device identity) → `os_unaccelerated` | evdev (as above) | hidraw |
 | **macOS** | **undecided until measured on Mac hardware (X-M1)**: GCMouse vs unaccelerated CGEvent field 170 → `os_unaccelerated` with units marked unverified | IOHID report callback with Input Monitoring, **non-seize** open (hidapi seizes by default) → `device_report` | IOHID itself |
 | **Browser** | own `requestPointerLock({unadjustedMovement: true})`; the resolved/rejected result is recorded (no silent fallback); `pointerrawupdate` + `getCoalescedEvents()`; COI for timestamps → `browser_locked_unadjusted` or `browser_locked` | — | none in-browser; native validation via hidraw/Raw Input in parallel |
@@ -137,7 +137,9 @@ scoped to the specific mouse — your decision (§6).
 Security note (no action taken): the existing rule
 `/etc/udev/rules.d/99-glorious-series-one-pro.rules` makes `hidraw3` world-
 readable, and that interface carries a keyboard collection (report ID 3).
-KineForge needs only `hidraw2` (mouse reports) and `hidraw4` (vendor config).
+KineForge needs only the mouse interface (found by its report descriptor, since
+node numbers move) and, for ODD, the vendor interface; it never opens a node with
+a keyboard collection.
 
 ## 5. Known limitations (accepted, documented, tested)
 
@@ -146,7 +148,7 @@ KineForge needs only `hidraw2` (mouse reports) and `hidraw4` (vendor config).
 3. WebGL2 fallback: no compute/storage buffers/GPU timestamps; bigger wasm (naga).
 4. egui on web: no screen-reader access (speech-synthesis only); if neither WebGPU nor WebGL2 works, egui cannot draw at all — `index.html` carries a static HTML fallback message.
 5. winit 0.31 has been in beta for a year; the 0.30 → 0.31 migration will touch the app shell.
-6. wgpu breaks its API about quarterly; renderer code is kept thin to absorb this. An open v30 frame-time regression report (#9937) must be benchmarked against v29 before locking the version.
+6. wgpu breaks its API about quarterly. The renderer is kept thin to absorb this. The M7 version probe in §7 compares the reported presentation regression on H1. [wgpu issue #9937](https://github.com/gfx-rs/wgpu/issues/9937)
 7. Windows code signing for an individual outside the US/Canada needs an OV/EV certificate (Azure Artifact Signing individual identities are US/Canada-only — secondary source).
 8. macOS builds, signing and notarisation require macOS runners; no Mac hardware is available locally for manual testing.
 
@@ -154,10 +156,10 @@ KineForge needs only `hidraw2` (mouse reports) and `hidraw4` (vendor config).
 
 1. **Approve the stack** in §1 (or name changes).
 2. **Web accessibility in v1?** If yes, add a DOM settings/results layer on the web (strategy C) from the start; if no, egui everywhere and DOM later.
-3. **Linux input permission model** for native research-grade capture (§4): add your user to `input`/ship a udev rule, or rely on permission-free X11/Wayland paths.
+3. **Linux input permission model** for native research-grade capture (§4) — **decided 2026-12-02: a scoped udev rule the user reviews and installs** (`tools/udev/71-kineforge-mouse.rules`: the one mouse’s motion node and KineForge’s own E1 test mouse, keyboards and nodes with keyboard keys excluded, `uaccess` only). KineForge never changes permissions itself; the permission-free X11/hidraw paths stay the default.
 4. **Canonical web host**: Cloudflare Pages or Netlify (GitHub Pages cannot send COOP/COEP).
 5. **Name**: keep "KineForge" (medium conflict risk; manual trademark search pending) and reserve crates/npm/PyPI/GitHub org names?
-6. **Install the Rust toolchain** (rustup, pinned) on this machine when implementation starts — not done, per your instruction.
+6. **Install the Rust toolchain** (rustup, pinned) on this machine when implementation starts — done 2026-11-22 (M1), after your go-ahead.
 7. **Aimlabs**: launch it once to unblock the settings/log inventory? Get legal review before any automated injection/capture rig? Commercial status of KineForge?
 8. **Open Directional DPI**: answers to the six maintainer questions (smoothing-window cap, saturation carry vs drop, home of trace vectors, MCU reuse, authoritative calibration analysis, profile v2 plans).
 
@@ -166,10 +168,10 @@ KineForge needs only `hidraw2` (mouse reports) and `hidraw4` (vendor config).
 | Crate / tool | Constraint | Note |
 |---|---|---|
 | Rust | `channel = "1.100.0"` in `rust-toolchain.toml`; workspace `rust-version = "1.100"` (the pinned toolchain) until an MSRV CI job exists | dependencies need ≥ 1.95 (egui 0.37); a lower declared MSRV must be tested before it is claimed |
-| wgpu | `"30.0"` | benchmark vs 29 first (#9937); features `webgpu` (default) + `webgl` on wasm |
+| wgpu | `"30.0.2"` | H1 comparison below. Explicit `webgpu` and `webgl` features for the renderer on wasm. |
 | winit | `"0.30.13"` | isolate for 0.31 |
 | egui / eframe-free integration: egui, egui-wgpu, egui-winit | `"0.37"` | egui_plot `"0.38"` |
-| glam | `"0.34"` | core uses `DVec*`; feature `libm` |
+| glam | `"0.34"` | f32 renderer only. The simulation uses explicit f64 arrays and `libm`. |
 | libm | `"=0.2.16"` | exact pin: algorithm changes would change values |
 | arrow / parquet | `"60"`, `default-features = false` | codecs chosen explicitly: native `zstd` + `lz4`; wasm `snap`/`lz4` (pure Rust) |
 | serde / serde_json | `"1"`, serde_json feature `float_roundtrip` | exact float parsing for simulation-critical JSON values |
@@ -186,6 +188,32 @@ KineForge needs only `hidraw2` (mouse reports) and `hidraw4` (vendor config).
 
 All versions are re-checked when implementation starts; `Cargo.lock` is the source of truth thereafter.
 
+### M7 wgpu comparison on H1 (2026-12-11)
+
+Verified the approved graphics stack against upstream and selected wgpu
+30.0.2, winit 0.30.13, egui 0.37.0 and glam 0.34.3. egui-wgpu 0.37 uses the
+wgpu 30 API. [wgpu 30.0.2](https://github.com/gfx-rs/wgpu/releases/tag/v30.0.2) ·
+[egui 0.37 dependency manifest](https://github.com/emilk/egui/blob/0.37.0/Cargo.toml#L1094-L1100)
+
+Ran matched release builds of wgpu 29.0.4 and 30.0.2 in ABBA order for each
+mode on X11, Vulkan, RTX 3070 Ti and NVIDIA driver 580.196.07. Each run
+acquired, cleared, submitted and presented a 720 × 405 surface for 120
+warm-up frames and 1 024 measured frames. Device events were disabled. Values
+below are ranges over the two runs per version. Total includes the wait for
+the swapchain image. Present measures host call time.
+
+| Present mode, desired frame latency | wgpu | Total p50 (ms) | Total p99 (ms) | Present p50 (µs) |
+|---|---|---:|---:|---:|
+| FIFO, 1 | 29.0.4 | 6.012–6.014 | 7.590–7.631 | 137.55–147.75 |
+| FIFO, 1 | 30.0.2 | 6.013–6.018 | 7.293–7.934 | 141.94–145.07 |
+| Immediate, 2 | 29.0.4 | 0.106–0.168 | 1.803–2.090 | 59.61–88.16 |
+| Immediate, 2 | 30.0.2 | 0.120–0.229 | 1.243–2.089 | 72.62–139.02 |
+
+FIFO median frame time was comparable on H1, so M7 keeps the approved wgpu
+30 line. Immediate results and tail times varied between runs. The upstream
+regression remains open and the blank-scene probe does not establish N1 or
+N2 for the trainer. [wgpu issue #9937](https://github.com/gfx-rs/wgpu/issues/9937)
+
 ## 8. Dependency risk, portability, maintenance, licensing
 
 | Dependency | Risk | Mitigation |
@@ -199,6 +227,11 @@ All versions are re-checked when implementation starts; `Cargo.lock` is the sour
 | ODD port | low | C oracle, vectors, differential fuzzer |
 
 **Licensing.** The selected direct dependencies are MIT and/or Apache-2.0 (winit: Apache-2.0 only; libm: MIT; AccessKit metadata MIT OR Apache-2.0). The Parquet codec dependencies are **BSD-3-Clause** (`zstd`/`zstd-sys`, `snap`) and `brotli` is BSD-3-Clause AND MIT if enabled — all permissive. The `hidapi` crate and the bundled C hidapi library (whose upstream offers a choice of licences including a BSD-style one) are to be confirmed by cargo-deny/cargo-about against the actual tree. No GPL/LGPL, no attribution-badge licences (Slint rejected partly for this), no proprietary runtime components. cargo-deny enforces an allow-list (MIT, Apache-2.0, BSD-3-Clause, Zlib, Unicode-3.0 — finalised against the real tree); cargo-about generates notices. ODD is MIT. KineForge's own licence is your decision (MIT OR Apache-2.0 would match the ecosystem).
+
+**M7 licence exceptions.** `deny.toml` permits ISC for `libloading` 0.8.9
+and OFL-1.1 and Ubuntu-font-1.0 for `epaint_default_fonts` 0.37.0. Include the
+bundled font notices in native release packages. [SIL Open Font License](https://openfontlicense.org/open-font-license-official-text/) ·
+[Ubuntu Font Licence](https://canonical.com/legal/font-licence)
 
 **Reproducible builds.** Target level: bit-identical *unsigned* native binaries and web bundles from the same commit on the same CI runner image. Measures: exact toolchain pin; `Cargo.lock` + `--locked`; `--remap-path-prefix` for the workspace and `CARGO_HOME` (Cargo `trim-paths` is still unstable); `SOURCE_DATE_EPOCH` for archive/ZIP timestamps; wasm-bindgen CLI and binaryen pinned (from `Cargo.lock` / `version_133`); no `-C target-cpu=native`. Excluded: signatures and notarisation tickets. Verified by a CI job that builds twice in different directories and compares SHA-256 (ROADMAP M1, M13).
 

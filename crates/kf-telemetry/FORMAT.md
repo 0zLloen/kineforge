@@ -147,8 +147,13 @@ filling it exactly; `record_count` must equal their number.
 | 24 + `len` | 0–7 bytes | zero pad to the next multiple of 8 |
 
 Fewer than 24 bytes left for a record header, or text plus padding running
-past the payload, is undecodable. Gap annotations (`code` 0x0001–0x00FF) say
-`lost` seqs of `source` starting at `first_seq` never arrived.
+past the payload, is undecodable. Gap annotations (`code` 0x0001–0x00FF) with a
+known `lost` name `lost` seqs of `source` starting at `first_seq`: absent from
+the log, or for `sim_queue_overflow` logged but never given to the
+simulation. With unknown `lost`, `first_seq` is only a position, the
+source’s next seq when the loss was noticed; the loss may lie outside `seq`
+(`kernel_dropped`, `device_removed`), so a record with seq `first_seq` may
+follow.
 
 ## 6. JSON kinds
 
@@ -337,7 +342,7 @@ On disk a session is a directory `sessions/<session-id>/` holding
 recovery), `manifest.json` (convenience copy of header, declarations (up to
 256 KiB of their JSON; `declarations_omitted` counts the rest), end record
 and file hashes; regenerable) and derived Parquet tables (re-encoded
-committed records; regenerable, not needed to read a session).
+committed records and computed analytics, all regenerable).
 
 A `.kfz` export is a ZIP archive:
 
@@ -348,8 +353,8 @@ A `.kfz` export is a ZIP archive:
   `manifest.json`, `FORMAT.md` (this file), or `<table>.parquet` with
   `<table>` ∈ `input_motion`, `input_events`, `frames`, `frame_timing`,
   `drains`, `sim_camera`, `sim_targets`, `sim_shots`, `sim_control`,
-  `annotations`, `app_results`, `clock_sync`; no directories, paths or
-  duplicates;
+  `annotations`, `app_results`, `clock_sync`, `trials`, `metrics`, `flicks`,
+  `fitts`, `directional_bias`, `tracking_error`. Names are unique and flat.
 - a recovered session is exported with its recovered byte stream as
   `raw.kflog` and no sidecar;
 - KineForge stamps every member 1980-01-01 00:00 with a Unix "made by", so

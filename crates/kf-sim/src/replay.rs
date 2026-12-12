@@ -18,9 +18,9 @@
 //! log not replayable, stops the replay.
 
 use crate::score::Attempt;
-use crate::sim::{ConfigError, Control, FrameIn, Sim, SimConfig, SimRecord};
+use crate::sim::{ConfigError, Control, FrameIn, Sim, SimConfig, SimRecord, TraceEvent};
 use kf_core::records::{control_action, control_phase};
-use kf_core::{Annotation, Drain, Frame, GapReason, InputEvent, SimControl, SourceId};
+use kf_core::{Annotation, Drain, Frame, GapReason, InputEvent, Nanos, SimControl, SourceId};
 use std::collections::{BTreeMap, VecDeque};
 
 /// One record of the log, as the replay needs it.
@@ -189,6 +189,9 @@ pub struct Replay {
     drained: Option<u64>,
     /// sim_queue_overflow ranges [first, end) per source, sorted.
     skips: BTreeMap<SourceId, VecDeque<(u64, u64)>>,
+    /// Capture gaps whose receipt time is still ahead of the frame cutoffs,
+    /// or whose committed group had no frames.
+    trace_gaps: BTreeMap<Option<SourceId>, Nanos>,
     out: Vec<SimRecord>,
     compared: [u64; 4],
     frames: u64,
@@ -205,6 +208,7 @@ impl Replay {
             hi: BTreeMap::new(),
             drained: None,
             skips: BTreeMap::new(),
+            trace_gaps: BTreeMap::new(),
             out: Vec::new(),
             compared: [0; 4],
             frames: 0,
@@ -250,16 +254,30 @@ impl Replay {
 
     /// A commit: runs the group's frames and compares their records.
     pub fn end_group(&mut self) {
+        self.end_group_impl::<false>(&mut |_| {});
+    }
+
+    /// Also visits the exact applied trajectory, including sub-tick motion.
+    /// Discard the observations if `finish().identical()` is false.
+    pub fn end_group_traced(&mut self, mut observe: impl FnMut(TraceEvent)) {
+        self.end_group_impl::<true>(&mut observe);
+    }
+
+    fn end_group_impl<const TRACE: bool>(&mut self, observe: &mut impl FnMut(TraceEvent)) {
         let g = core::mem::take(&mut self.group);
         if self.stopped() {
             return;
         }
-        if let Err(e) = self.run_group(g) {
+        if let Err(e) = self.run_group::<TRACE>(g, observe) {
             self.error = Some(e);
         }
     }
 
-    fn run_group(&mut self, mut g: Group) -> Result<(), String> {
+    fn run_group<const TRACE: bool>(
+        &mut self,
+        mut g: Group,
+        observe: &mut impl FnMut(TraceEvent),
+    ) -> Result<(), String> {
         // Merge each source's events (motion, button and wheel chunks) by
         // unwrapped seq.
         let mut by_source: BTreeMap<SourceId, Vec<(u64, InputEvent)>> = BTreeMap::new();
@@ -303,6 +321,12 @@ impl Replay {
                         .entry(src)
                         .or_default()
                         .push_back((first, first + u64::from(lost)));
+                }
+                Some(_) if TRACE => {
+                    self.trace_gaps
+                        .entry(a.source)
+                        .and_modify(|latest| *latest = (*latest).max(a.t_ns))
+                        .or_insert(a.t_ns);
                 }
                 _ => {}
             }
@@ -390,9 +414,9 @@ impl Replay {
                     cur = s;
                 }
             }
-            let events = match g.drains.iter().find(|d| d.frame == f.frame) {
-                None => Vec::new(),
-                Some(d) => self.take(d, cur)?,
+            let (events, skipped) = match g.drains.iter().find(|d| d.frame == f.frame) {
+                None => (Vec::new(), false),
+                Some(d) => self.take::<TRACE>(d, cur)?,
             };
             let input = FrameIn {
                 frame: f.frame,
@@ -401,9 +425,24 @@ impl Replay {
                 ticks: Some(f.ticks),
             };
             self.out.clear();
-            self.sim
-                .run_frame(input, &before, events, &after, &mut self.out)
-                .map_err(|e| format!("frame {}: {e:?}", f.frame))?;
+            let stepped = if TRACE {
+                // Capture annotations do not place the lost samples on the
+                // simulation timeline. Mark frames for that driving source in
+                // the affected group or until its cutoff reaches the gap.
+                // Simulation skips are known at drain.
+                observe(TraceEvent::FrameStart {
+                    flags: f.flags,
+                    input_gap: skipped
+                        || self.trace_gaps.contains_key(&None)
+                        || self.trace_gaps.contains_key(&Some(cur)),
+                });
+                self.sim
+                    .run_frame_traced(input, &before, events, &after, &mut self.out, observe)
+            } else {
+                self.sim
+                    .run_frame(input, &before, events, &after, &mut self.out)
+            };
+            stepped.map_err(|e| format!("frame {}: {e:?}", f.frame))?;
             self.frames += 1;
             for r in self.out.drain(..) {
                 if let Some(k) = kind_index(&r) {
@@ -416,6 +455,10 @@ impl Replay {
                     cur = s;
                 }
             }
+        }
+        if TRACE && let Some(last) = g.frames.last() {
+            self.trace_gaps
+                .retain(|_, time| *time > last.t_input_cutoff_ns);
         }
         // Skip ranges matter only for the driving source (a source switched
         // to later starts from its switch group, whose ranges it will get).
@@ -453,7 +496,11 @@ impl Replay {
 
     /// The events a drain consumed: the driving FIFO up to `last_seq`,
     /// without the sim_queue_overflow ranges.
-    fn take(&mut self, d: &Drain, driving: SourceId) -> Result<Vec<InputEvent>, String> {
+    fn take<const TRACE: bool>(
+        &mut self,
+        d: &Drain,
+        driving: SourceId,
+    ) -> Result<(Vec<InputEvent>, bool), String> {
         if d.source != driving {
             return Err(format!(
                 "frame {}: drain of source {} but the driving source is {driving}",
@@ -478,6 +525,7 @@ impl Replay {
         // u is inside a range iff that range starts at or below it.
         let skips = self.skips.entry(d.source).or_default();
         let (mut v, mut i) = (Vec::new(), 0);
+        let mut skipped = false;
         while let Some(&(u, e)) = self.fifo.front() {
             if u > last {
                 break;
@@ -488,11 +536,13 @@ impl Replay {
             }
             if !(i < skips.len() && skips[i].0 <= u) {
                 v.push(e);
+            } else if TRACE {
+                skipped = true;
             }
         }
         skips.drain(..i); // wholly at or below `last`
         self.drained = Some(last);
-        Ok(v)
+        Ok((v, skipped))
     }
 
     /// Ends the replay (a trailing group without a commit is not used:
@@ -513,7 +563,13 @@ impl Replay {
 
 #[cfg(test)]
 mod tests {
-    use super::unwrap;
+    use super::{Item, Replay, unwrap};
+    use crate::{Control, FrameIn, Sim, SimConfig, SimRecord, TraceBoundary, TraceEvent};
+    use kf_core::input::{button, button_state, event_flags};
+    use kf_core::records::{control_action, frame_flags, target_event};
+    use kf_core::{
+        Annotation, Button, GapReason, InputEvent, LinearSensitivity, Motion, Nanos, ValueScale,
+    };
 
     #[test]
     fn seq_unwrapping() {
@@ -528,5 +584,237 @@ mod tests {
         assert_eq!(unwrap(2, Some(0xFFFF_FFF0)), 0x1_0000_0002);
         assert_eq!(unwrap(0xFFFF_FFF0, Some(0x1_0000_0002)), 0xFFFF_FFF0);
         assert_eq!(unwrap(9, Some(0x5_0000_0004)), 0x5_0000_0009);
+    }
+
+    fn recorded_frame(
+        sim: &mut Sim,
+        replay: &mut Replay,
+        frame: FrameIn,
+        before: &[Control],
+        applied: impl IntoIterator<Item = InputEvent>,
+    ) {
+        let mut records = Vec::new();
+        sim.run_frame(frame, before, applied, &[], &mut records)
+            .unwrap();
+        for record in records {
+            replay.push(match record {
+                SimRecord::Frame(f) => Item::Frame(f),
+                SimRecord::Control(c) => Item::Control(c),
+                SimRecord::Drain(d) => Item::Drain(d),
+                other => Item::Logged(other),
+            });
+        }
+    }
+
+    #[test]
+    fn trace_keeps_subtick_order_and_skipped_or_paused_motion_out() {
+        let sensitivity = LinearSensitivity {
+            yaw_rad_per_unit: 0.01,
+            pitch_rad_per_unit: 0.01,
+            invert_y: false,
+            sens_x: 1.0,
+            sens_y: 1.0,
+        };
+        let mut cfg = SimConfig::new(sensitivity, ValueScale::X1, 42);
+        cfg.max_catch_up_ticks = 3;
+        let mut sim = Sim::new(cfg.clone()).unwrap();
+        let mut replay = Replay::new(cfg).unwrap();
+        let mut trace = Vec::new();
+        let control = |action| Control {
+            action,
+            reason: 0,
+            t_ns: Nanos(0),
+            new_source: None,
+        };
+        let motion = |time, seq, dx, flags| {
+            InputEvent::Motion(Motion {
+                t_ns: Nanos(time),
+                src_ts_ns: None,
+                source: 0,
+                seq,
+                dx,
+                dy: 0,
+                flags,
+            })
+        };
+        recorded_frame(
+            &mut sim,
+            &mut replay,
+            FrameIn {
+                frame: 0,
+                t_start_ns: Nanos(0),
+                t_input_cutoff_ns: Nanos(3_000_000),
+                ticks: Some(3),
+            },
+            &[control(control_action::START_TRIAL)],
+            [],
+        );
+        replay.push(Item::Annotation(Annotation {
+            t_ns: Nanos(3_230_000),
+            code: GapReason::SimQueueOverflow.code(),
+            source: Some(0),
+            first_seq: 2,
+            lost: Some(1),
+            text: String::new(),
+        }));
+        replay.push(Item::Annotation(Annotation {
+            t_ns: Nanos(4_000_000),
+            code: GapReason::KernelDropped.code(),
+            source: Some(5),
+            first_seq: 0,
+            lost: None,
+            text: String::new(),
+        }));
+        replay.end_group_traced(|event| trace.push(event));
+        assert!(matches!(
+            &trace[..],
+            [
+                TraceEvent::FrameStart {
+                    flags: 0,
+                    input_gap: false
+                },
+                TraceEvent::Target {
+                    target,
+                    tau_ns: 1_000_000,
+                    aim
+                }
+            ] if target.event == target_event::SPAWN && *aim == [0.0, 0.0]
+        ));
+
+        trace.clear();
+        let shot = InputEvent::Button(Button {
+            t_ns: Nanos(3_456_000),
+            src_ts_ns: None,
+            source: 0,
+            seq: 3,
+            button: button::LEFT,
+            state: button_state::DOWN,
+        });
+        let first = motion(3_120_000, 1, 2, 0);
+        let skipped = motion(3_230_000, 2, 42, 0);
+        let absolute = motion(3_510_000, 4, 42, event_flags::ABSOLUTE);
+        let last = motion(3_600_000, 5, 1, 0);
+        for event in [first, skipped, shot, absolute, last] {
+            replay.push(Item::Event(event));
+        }
+        recorded_frame(
+            &mut sim,
+            &mut replay,
+            FrameIn {
+                frame: 1,
+                t_start_ns: Nanos(3_000_000),
+                t_input_cutoff_ns: Nanos(3_700_000),
+                ticks: Some(0),
+            },
+            &[],
+            [first, shot, absolute, last],
+        );
+        replay.end_group_traced(|event| trace.push(event));
+        assert!(matches!(
+            trace[0],
+            TraceEvent::FrameStart {
+                flags: 0,
+                input_gap: true
+            }
+        ));
+        let motion_or_shot: Vec<_> = trace[1..]
+            .iter()
+            .filter(|event| matches!(event, TraceEvent::Motion { .. } | TraceEvent::Shot { .. }))
+            .collect();
+        assert!(matches!(
+            &motion_or_shot[..],
+            [
+                TraceEvent::Motion {
+                    tau_ns: 3_120_000,
+                    aim: first_aim,
+                    seq: 1,
+                    ..
+                },
+                TraceEvent::Shot {
+                    tau_ns: 3_456_000,
+                    aim: shot_aim,
+                    ..
+                },
+                TraceEvent::Motion {
+                    tau_ns: 3_600_000,
+                    aim: last_aim,
+                    seq: 5,
+                    ..
+                }
+            ] if first_aim == shot_aim && last_aim[0] > shot_aim[0]
+        ));
+
+        trace.clear();
+        replay.push(Item::Annotation(Annotation {
+            t_ns: Nanos(3_900_000),
+            code: GapReason::ClockChanged.code(),
+            source: None,
+            first_seq: 0,
+            lost: None,
+            text: String::new(),
+        }));
+        replay.end_group_traced(|event| trace.push(event));
+        assert!(trace.is_empty());
+
+        let paused = motion(3_950_000, 6, 10, 0);
+        replay.push(Item::Event(paused));
+        recorded_frame(
+            &mut sim,
+            &mut replay,
+            FrameIn {
+                frame: 2,
+                t_start_ns: Nanos(3_700_000),
+                t_input_cutoff_ns: Nanos(4_000_000),
+                ticks: Some(0),
+            },
+            &[
+                control(control_action::PAUSE),
+                Control {
+                    new_source: Some(0),
+                    ..control(control_action::SWITCH_SOURCE)
+                },
+            ],
+            [paused],
+        );
+        replay.end_group_traced(|event| trace.push(event));
+        assert_eq!(
+            trace,
+            [
+                TraceEvent::FrameStart {
+                    flags: frame_flags::PAUSED,
+                    input_gap: true,
+                },
+                TraceEvent::Boundary(TraceBoundary::Pause),
+                TraceEvent::Boundary(TraceBoundary::SourceSwitch),
+            ]
+        );
+
+        trace.clear();
+        recorded_frame(
+            &mut sim,
+            &mut replay,
+            FrameIn {
+                frame: 3,
+                t_start_ns: Nanos(4_000_000),
+                t_input_cutoff_ns: Nanos(10_000_000),
+                ticks: None,
+            },
+            &[Control {
+                t_ns: Nanos(4_000_000),
+                ..control(control_action::RESUME)
+            }],
+            [],
+        );
+        replay.end_group_traced(|event| trace.push(event));
+        assert_eq!(
+            trace[0],
+            TraceEvent::FrameStart {
+                flags: frame_flags::CATCH_UP_CAPPED,
+                input_gap: false,
+            }
+        );
+        let result = replay.finish();
+        assert!(result.identical(), "{result:?}");
+        assert_eq!(result.state_hash, sim.state_hash());
     }
 }

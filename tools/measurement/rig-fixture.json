@@ -1,0 +1,20 @@
+{
+  "format_version": 1,
+  "source_kind": "synthetic_fixture",
+  "rig_id": "loopback-fixture",
+  "firmware_build": "none",
+  "condition": "Known-answer fixture",
+  "clock_period_ns": 1000,
+  "trials": [
+    {"input_tick": 100, "photon_tick": 1100},
+    {"input_tick": 2000, "photon_tick": 6000},
+    {"input_tick": 10000, "photon_tick": null},
+    {"input_tick": 12000, "photon_tick": 19000}
+  ],
+  "led_loopback": {
+    "reference": "Synthetic reference delay of 100000 ns",
+    "samples": [
+      {"expected_delay_ns": 100000, "start_tick": 500, "detected_tick": 600}
+    ]
+  }
+}
