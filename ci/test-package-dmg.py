@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Exercise the metadata normalizer without the macOS image tools."""
 
+from contextlib import redirect_stderr
+import io
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from package_dmg import HFS_TIME_OFFSET, build_dmg, canonicalize_apm, canonicalize_hfs, canonicalize_udif
+from package_dmg import HFS_TIME_OFFSET, build_dmg, canonicalize_apm, canonicalize_hfs, canonicalize_udif, create_apm
 
 
 BLOCK_SIZE = 4096
@@ -41,6 +45,42 @@ def hfs_fixture(seed):
 
 
 class ReproducibleDmgTests(unittest.TestCase):
+    def test_create_retries_busy_volume_only(self):
+        busy = b"hdiutil: create failed - Resource busy\n"
+        with tempfile.TemporaryDirectory() as temporary, redirect_stderr(io.StringIO()) as diagnostics:
+            scratch = Path(temporary)
+            raw = scratch / "KineForge.cdr"
+            raw.write_bytes(b"partial image")
+            with (patch("package_dmg.subprocess.run", side_effect=[
+                      subprocess.CompletedProcess([], 1, stderr=busy),
+                      subprocess.CompletedProcess([], 0, stderr=b""),
+                  ]) as run, patch("package_dmg.time.sleep") as sleep):
+                create_apm(scratch / "stage", scratch, raw, {})
+                self.assertEqual(run.call_count, 2)
+                sleep.assert_called_once_with(1)
+                self.assertFalse(raw.exists())
+            self.assertEqual(diagnostics.getvalue(), busy.decode())
+
+            unsupported = b"hdiutil: create failed - unsupported format\n"
+            raw.write_bytes(b"evidence from failed creation")
+            with (patch("package_dmg.subprocess.run", return_value=subprocess.CompletedProcess([], 1, stderr=unsupported)) as run,
+                  patch("package_dmg.time.sleep") as sleep):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    create_apm(scratch / "stage", scratch, raw, {})
+                run.assert_called_once()
+                sleep.assert_not_called()
+                self.assertTrue(raw.exists())
+
+    def test_busy_retries_are_bounded(self):
+        busy = subprocess.CompletedProcess([], 1, stderr=b"hdiutil: create failed - Resource busy\n")
+        with (tempfile.TemporaryDirectory() as temporary, redirect_stderr(io.StringIO()),
+              patch("package_dmg.subprocess.run", return_value=busy) as run,
+              patch("package_dmg.time.sleep")):
+            scratch = Path(temporary)
+            with self.assertRaises(subprocess.CalledProcessError):
+                create_apm(scratch / "stage", scratch, scratch / "KineForge.cdr", {})
+            self.assertEqual(run.call_count, 3)
+
     def test_hfs_metadata_changes_without_modifying_payload_or_mode(self):
         first, second = hfs_fixture(17), hfs_fixture(20)
         canonicalize_hfs(first, 42)
