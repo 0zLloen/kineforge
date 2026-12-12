@@ -322,9 +322,19 @@ async function degradation(origin) {
 }
 
 async function pointerPractice(origin) {
-  const browser = await launch('chromium', 'webgl2');
+  const browser = await launch('chromium', 'webgl2', { headed: true });
   try {
     const { page } = await createContext(browser);
+    await page.addInitScript(() => {
+      // Exercise the refusal path regardless of the virtual mouse's capabilities.
+      const requestPointerLock = Element.prototype.requestPointerLock;
+      Element.prototype.requestPointerLock = function (options) {
+        if (options?.unadjustedMovement) {
+          return Promise.reject(new DOMException('Unadjusted movement unavailable', 'NotSupportedError'));
+        }
+        return requestPointerLock.call(this);
+      };
+    });
     await ready(page, origin, 'webgl2');
     const practice = page.locator('#practice-pointer');
     await practice.click();

@@ -57,7 +57,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libvulkan1 mesa-vulkan-drivers libxkbcommon0
+          sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers
       - name: Test Debian installation, virtual display, and AppImage
         if: matrix.platform == 'linux'
         run: python3 ci/smoke-package.py --install --appimage target/rehearsal

@@ -31,12 +31,13 @@ python3 ci/smoke-package.py --appimage "$scratch/packages"
 
 The AppImage opens the trainer. Pass `--cli` before a command such as `help`
 to run the bundled CLI. It uses the host's Linux libraries and graphics
-driver. [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/releases/tag/1.9.1) ·
+driver. AppImage-specific notices and links to the pinned runtime source are
+under `usr/share/doc/kineforge/appimage-runtime`. [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/releases/tag/1.9.1) ·
 [AppImage runtime 20251108](https://github.com/AppImage/type2-runtime/releases/tag/20251108)
 
 The archive includes both programs, third-party licence declarations, and
 available notice files, including the trainer's bundled font notices and the
-project and Open Directional DPI licences. The
+project and Open Directional DPI licences and Rust library copyright. The
 SBOM inventories packages seen in the Cargo build and records the target.
 System libraries, drivers, and vendored components inside dependencies are
 outside that inventory. [CycloneDX specification](https://cyclonedx.org/specification/overview/)
@@ -67,8 +68,9 @@ image. On Windows, `py -3 ci/package-desktop.py target/local-release --msi`
 stages the executables and builds an unsigned MSI with preinstalled WiX 4 or
 newer. Drop `--dmg` or `--msi` to build the portable archive only. Both tasks
 produce an SBOM, notices, and `SHA256SUMS`. The portable archives normalize
-member order and timestamps. Native installer reproducibility still needs
-checks on the respective operating systems. [Apple bundle layout](https://developer.apple.com/go/?id=bundle-structure) · [WiX command line](https://docs.firegiant.com/wix/tools/wixexe/)
+member order and timestamps. Two earlier unsigned rehearsals produced
+byte-identical ZIP archives on both architectures of macOS and Windows. All
+four native installer hashes differed across those runs. [First rehearsal](https://github.com/0zLloen/kineforge/actions/runs/48945817300) · [Second rehearsal](https://github.com/0zLloen/kineforge/actions/runs/48946061129) · [Apple bundle layout](https://developer.apple.com/go/?id=bundle-structure) · [WiX command line](https://docs.firegiant.com/wix/tools/wixexe/)
 
 The **Unsigned release rehearsal** workflow runs on `codex/release-verify/*`
 pushes and manual dispatch. The Windows MSI lane uses pinned WiX 4.0.6 in
@@ -91,7 +93,8 @@ tested artifacts and keeps each target's checksum manifest beside them.
 - KineForge's first-party source uses `MIT OR Apache-2.0` and the release
   version is `0.1.0`. Choose the public package maintainer identity. The
   local `.deb` uses a reserved placeholder. Audit the final dependency and
-  asset notices using cargo-about on each target.
+  asset notices using cargo-about on each target. Confirm the source and
+  relinking materials for the final AppImage runtime before distribution.
 - Configure the GitHub publication workflow for the verified native
   artifacts. Confirm the Linux distribution baseline for the AppImage.
   [cargo-dist workflow](https://axodotdev.github.io/cargo-dist/book/ci/index.html)

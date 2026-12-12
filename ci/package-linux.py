@@ -15,10 +15,24 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from dependency_notices import notice_files, rust_library_notice
+
 
 BINARIES = ("kf-cli", "kf-trainer")
 ARCHITECTURES = {"x86_64-unknown-linux-gnu": "amd64", "aarch64-unknown-linux-gnu": "arm64"}
-NOTICE_PREFIXES = ("license", "licence", "copying", "notice", "copyright", "unlicense")
+# Some crates omit their workspace's license files from the registry package.
+OMITTED_NOTICES = {
+    ("accesskit", "0.25.2"): "accesskit-0.25.2",
+    ("ecolor", "0.37.0"): "egui-0.37.0",
+    ("egui", "0.37.0"): "egui-0.37.0",
+    ("egui-wgpu", "0.37.0"): "egui-0.37.0",
+    ("egui-winit", "0.37.0"): "egui-0.37.0",
+    ("emath", "0.37.0"): "egui-0.37.0",
+    ("epaint", "0.37.0"): "egui-0.37.0",
+    ("flatbuffers", "25.12.19"): "flatbuffers-25.12.19",
+    ("profiling", "1.0.18"): "profiling-1.0.18",
+    ("spirv", "0.4.0+sdk-1.4.341.0"): "spirv-0.4.0+sdk-1.4.341.0",
+}
 
 
 def command(args, *, cwd, env):
@@ -46,6 +60,8 @@ def copy_project_notices(root, destination):
     for name in ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE"):
         shutil.copyfile(root / name, destination / name)
     shutil.copyfile(root / "crates" / "kf-dirgain" / "LICENSE-MIT", destination / "ODD-LICENSE-MIT")
+    sysroot = Path(command(["rustc", "--print", "sysroot"], cwd=root, env=None).strip())
+    shutil.copyfile(rust_library_notice(sysroot), destination / "RUST-LIBRARY-COPYRIGHT.html")
 
 
 def package_reference(package):
@@ -73,12 +89,9 @@ def dependency_metadata(metadata, built, destination, target, version):
             if licence:
                 component["licenses"] = [{"expression": licence}]
             source = Path(package["manifest_path"]).parent
-            files = sorted(path for path in source.iterdir()
-                           if path.is_file() and path.name.lower().startswith(NOTICE_PREFIXES))
-            if declared := package["license_file"]:
-                explicit = source / declared
-                if explicit.is_file() and explicit not in files:
-                    files.append(explicit)
+            files = notice_files(package)
+            if not files and (group := OMITTED_NOTICES.get((package["name"], package["version"]))):
+                files = sorted((Path(__file__).with_name("native-notices") / group).iterdir())
             if package["name"] == "epaint_default_fonts":
                 files.extend(sorted((source / "fonts").glob("*.txt")))
             folder = destination / "licenses" / f"{package['name']}-{package['version']}"
@@ -155,10 +168,15 @@ def make_deb(stage, scratch, artifact, version, architecture, env):
     prefix = "shlibs:Depends="
     if not dependency.startswith(prefix) or "\n" in dependency:
         raise ValueError("unexpected dpkg-shlibdeps output")
+    # wgpu and winit load these libraries dynamically, outside dpkg-shlibdeps' scan.
+    runtime = (
+        "libvulkan1, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, "
+        "libxkbcommon0, libxkbcommon-x11-0"
+    )
     (control / "control").write_text(
         f"Package: kineforge\nVersion: {version}\nArchitecture: {architecture}\n"
-        f"Maintainer: {maintainer}\nDepends: {dependency.removeprefix(prefix)}\n"
-        "Recommends: libvulkan1, libxkbcommon0\nSection: games\nPriority: optional\n"
+        f"Maintainer: {maintainer}\nDepends: {dependency.removeprefix(prefix)}, {runtime}\n"
+        "Section: games\nPriority: optional\n"
         "Description: Local KineForge trainer and session tools\n", encoding="utf-8",
     )
     epoch = int(env["SOURCE_DATE_EPOCH"])
@@ -176,6 +194,8 @@ def make_appimage(stage, scratch, artifact, architecture, tool, runtime, env):
     resources = Path(__file__).with_name("appimage")
     for name in ("AppRun", "kineforge.desktop", "kineforge.svg"):
         shutil.copyfile(resources / name, appdir / name)
+    runtime_docs = appdir / "usr" / "share" / "doc" / "kineforge" / "appimage-runtime"
+    shutil.copytree(resources / "runtime-notices", runtime_docs)
     epoch = int(env["SOURCE_DATE_EPOCH"])
     for path in [*appdir.rglob("*"), appdir]:
         executable = path.is_dir() or path.parent == appdir / "usr" / "bin" or path == appdir / "AppRun"

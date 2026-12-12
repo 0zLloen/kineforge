@@ -8,16 +8,27 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent
 ROOT = WEB.parent
+sys.path.insert(0, str(ROOT / "ci"))
+from dependency_notices import compiled_packages, notice_files, rust_library_notice_text
+
+
 TARGET = "wasm32-unknown-unknown"
 MARKER = ".kineforge-build"
 SHELL_ASSETS = ("app.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js", "odd.js")
 LICENCE_TEXTS = ("NOTICE", "LICENSE-MIT", "LICENSE-APACHE", "crates/kf-dirgain/LICENSE-MIT")
+# The crates.io package omits the upstream workspace's license files.
+PROFILING_NOTICE = (
+    "Copyright (c) 2020 Philip Degarmo and other contributors\n"
+    "Apache-2.0 text is included above under LICENSE-APACHE.\n"
+    "https://github.com/aclysma/profiling/blob/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE"
+)
 BROTLI_QUALITY = 6
 SIZE_CEILING = 6_000_000
 
@@ -66,19 +77,49 @@ console.log(JSON.stringify(process.argv.slice(2).map(
     return json.loads(encoded.stdout)
 
 
-def prepare(build, args):
-    metadata = command(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
-                       capture_output=True)
-    target_dir = Path(json.loads(metadata.stdout)["target_directory"])
-    cargo = ["cargo", "build", "--locked", "-p", "kf-web", "--target", TARGET, "--release"]
+def build_wasm(args):
+    cargo = ["cargo", "build", "--locked", "-p", "kf-web", "--target", TARGET, "--release",
+             "--message-format=json-render-diagnostics"]
     if args.backend != "dual":
         cargo += ["--no-default-features", "--features", args.backend]
-    command(cargo)
+    artifacts = command(cargo, stdout=subprocess.PIPE).stdout
+    metadata = json.loads(command(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"],
+        capture_output=True,
+    ).stdout)
+    target_dir = Path(metadata["target_directory"]) / TARGET
+    packages = compiled_packages(metadata, map(json.loads, artifacts.splitlines()), target_dir)
+    return target_dir / "release" / "kf_web.wasm", packages
+
+
+def write_notices(destination, packages):
+    sections = [f"{name}\n\n{(ROOT / name).read_text(encoding='utf-8').rstrip()}" for name in LICENCE_TEXTS]
+    for package in packages:
+        name, version = package["name"], package["version"]
+        heading = f'{name} {version}'
+        if licence := package["license"]:
+            heading += f" ({licence})"
+        files = notice_files(package)
+        if files:
+            sections.append(heading + "\n\n" + "\n\n".join(
+                f"{path.name}\n\n{path.read_text(encoding='utf-8').rstrip()}" for path in files
+            ))
+        elif (name, version) == ("profiling", "1.0.18"):
+            sections.append(f"{heading}\n\n{PROFILING_NOTICE}")
+        else:
+            raise SystemExit(f"No bundled license text for {heading}. Review its upstream notices.")
+    sysroot = Path(command(["rustc", "--print", "sysroot"], capture_output=True).stdout.strip())
+    sections.append("Rust Standard Library (COPYRIGHT-library.html)\n\n" + rust_library_notice_text(sysroot))
+    destination.write_text("\n\n".join(sections) + "\n", encoding="utf-8", newline="\n")
+
+
+def prepare(build, args):
+    wasm, packages = build_wasm(args)
 
     assets = build / "assets" / "pending"
     pkg = assets / "pkg"
     pkg.mkdir(parents=True)
-    command([args.wasm_bindgen, str(target_dir / TARGET / "release" / "kf_web.wasm"),
+    command([args.wasm_bindgen, str(wasm),
              "--target", "web", "--out-dir", str(pkg), "--out-name", "kf_web", "--no-typescript"])
     if args.wasm_opt:
         wasm = pkg / "kf_web_bg.wasm"
@@ -87,10 +128,7 @@ def prepare(build, args):
         optimized.replace(wasm)
     for name in SHELL_ASSETS:
         shutil.copyfile(WEB / name, assets / name)
-    (assets / "licenses.txt").write_text(
-        "\n\n".join(f"{name}\n\n{(ROOT / name).read_text(encoding='utf-8').rstrip()}" for name in LICENCE_TEXTS) + "\n",
-        encoding="utf-8", newline="\n",
-    )
+    write_notices(assets / "licenses.txt", packages)
 
     version = artifact_hash(assets)
     assets = assets.rename(assets.with_name(version))
