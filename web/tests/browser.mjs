@@ -324,7 +324,7 @@ async function degradation(origin) {
 async function pointerPractice(origin) {
   const browser = await launch('chromium', 'webgl2');
   try {
-    const { context, page } = await createContext(browser);
+    const { page } = await createContext(browser);
     await ready(page, origin, 'webgl2');
     const practice = page.locator('#practice-pointer');
     await practice.click();
@@ -337,17 +337,20 @@ async function pointerPractice(origin) {
     await recordState(page, 'practice');
     assert.match(await page.locator('#pointer-capability').textContent(), /Adjusted movement/);
     assert.equal(await page.evaluate(() => document.pointerLockElement?.tagName), 'CANVAS');
-    const cdp = await context.newCDPSession(page);
+    // Let the lock-acquiring click finish and the practice renderer advance before firing.
+    await page.waitForFunction(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+    }));
     const { width, height } = page.viewportSize();
-    const x = width / 2;
-    const y = height / 2;
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 20, y });
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    await page.mouse.move(width / 2 + 20, height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
     await page.waitForFunction(() => Number(document.querySelector('#shots')?.textContent?.split('/')[1]) > 0);
     await page.evaluate(() => document.exitPointerLock());
     await recordState(page, 'idle');
     assert.match(await page.locator('#record-status').textContent(), /Mouse practice ended/);
+    const shots = await page.locator('#shots').textContent();
+    assert.match(shots, /\/ 1$/);
     assert.equal(await page.evaluate(() => window.kineforge.recordingId()), null);
     const sessionCount = await page.evaluate(async () => {
       const opfs = await navigator.storage.getDirectory();
@@ -362,7 +365,7 @@ async function pointerPractice(origin) {
       }
     });
     assert.equal(sessionCount, 0);
-    console.log(JSON.stringify({ name: 'pointer-practice', adjusted: true, shots: await page.locator('#shots').textContent(), sessionCount }));
+    console.log(JSON.stringify({ name: 'pointer-practice', adjusted: true, shots, sessionCount }));
   } finally {
     await browser.close();
   }

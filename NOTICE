@@ -1,0 +1,13 @@
+KineForge
+Copyright (c) 2026 KineForge contributors
+
+KineForge's own source is available under either the MIT License
+(LICENSE-MIT) or Apache License, Version 2.0 (LICENSE-APACHE), at your option.
+
+KineForge includes material from Open Directional DPI under the MIT License.
+Copyright (c) 2026 OzLloen and Open Directional Sensitivity Contributors.
+The upstream notice accompanies the Rust port and its conformance fixtures
+(crates/kf-dirgain/LICENSE-MIT) and the vendored C reference engine
+(crates/kf-dirgain-oracle/c/LICENSE).
+
+Dependencies and bundled assets carry their own licences and notices.

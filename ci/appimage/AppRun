@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "${1:-}" = --cli ]; then
+    shift
+    exec "$APPDIR/usr/bin/kf-cli" "$@"
+fi
+exec "$APPDIR/usr/bin/kf-trainer" "$@"

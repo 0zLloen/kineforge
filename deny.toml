@@ -22,7 +22,7 @@ allow = [
 confidence-threshold = 0.9
 # The allow-list is policy declared ahead of the dependencies that need it.
 unused-allowed-license = "allow"
-# Workspace crates are unpublished (publish = false) and have no licence yet.
+# Workspace crates are unpublished (publish = false).
 private = { ignore = true }
 
 # Dynamic loading for Vulkan and Wayland in the native renderer stack.

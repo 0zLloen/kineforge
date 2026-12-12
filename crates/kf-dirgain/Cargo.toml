@@ -4,6 +4,7 @@ description = "Bit-exact no_std Rust port of the Open Directional DPI directiona
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license = "MIT"
 publish.workspace = true
 
 [lints]

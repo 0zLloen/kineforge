@@ -16,8 +16,27 @@ CycloneDX SBOM, and `SHA256SUMS`. The optional `.deb` installs `kf-cli` and
 host's Debian package metadata. The trainer also needs a desktop session and a
 working Vulkan driver. [Debian package builder](https://manpages.debian.org/bookworm/dpkg/dpkg-deb.1.en.html)
 
+To also build an AppImage, fetch the two architecture-matched tools into a
+new scratch subdirectory. The script checks the publisher's SHA-256 values
+before marking `appimagetool` executable.
+
+```sh
+scratch=$(mktemp -d)
+sh ci/fetch-appimage-tools.sh "$scratch/tools"
+python3 ci/package-linux.py --offline --deb \
+  --appimage-tool "$scratch/tools/appimagetool" \
+  --appimage-runtime "$scratch/tools/runtime" "$scratch/packages"
+python3 ci/smoke-package.py --appimage "$scratch/packages"
+```
+
+The AppImage opens the trainer. Pass `--cli` before a command such as `help`
+to run the bundled CLI. It uses the host's Linux libraries and graphics
+driver. [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/releases/tag/1.9.1) ·
+[AppImage runtime 20251108](https://github.com/AppImage/type2-runtime/releases/tag/20251108)
+
 The archive includes both programs, third-party licence declarations, and
-available notice files, including the trainer's bundled font notices. The
+available notice files, including the trainer's bundled font notices and the
+project and Open Directional DPI licences. The
 SBOM inventories packages seen in the Cargo build and records the target.
 System libraries, drivers, and vendored components inside dependencies are
 outside that inventory. [CycloneDX specification](https://cyclonedx.org/specification/overview/)
@@ -53,18 +72,28 @@ checks on the respective operating systems. [Apple bundle layout](https://develo
 
 The **Unsigned release rehearsal** workflow runs on `codex/release-verify/*`
 pushes and manual dispatch. The Windows MSI lane uses pinned WiX 4.0.6 in
-runner scratch space. The native runners check the full artifact checksum
-manifest and run both executables after package extraction. The workflow
-produces unsigned verification artifacts. [WiX 4.0.6](https://www.nuget.org/packages/wix/4.0.6)
+runner scratch space. The runners check the full artifact checksum manifest
+and replay a scripted session from each package. The installer checks use a
+normal Debian or MSI installation followed by removal, or a macOS app copy
+from an attached read-only disk image. The Linux runner also renders a scripted
+benchmark under Xvfb with Mesa Vulkan. [WiX 4.0.6](https://www.nuget.org/packages/wix/4.0.6)
+
+Run `dist plan --output-format=json` with cargo-dist 0.34.0 to review the
+portable archives for both binaries across the six native targets. The
+rehearsal workflow produces the combined installers and their notice files
+and SBOMs. Publication will require an explicit workflow that collects those
+tested artifacts and keeps each target's checksum manifest beside them.
+[cargo-dist 0.34.0](https://github.com/axodotdev/cargo-dist/releases/tag/v0.34.0) ·
+[Custom release jobs](https://axodotdev.github.io/cargo-dist/book/ci/customizing.html#custom-jobs)
 
 ## Public release prerequisites
 
-- Choose KineForge's first-party licence, release version, and package
-  maintainer identity. The local `.deb` uses a reserved placeholder. Audit
-  the final dependency and asset notices using cargo-about on each target.
-- Pin cargo-dist on the release runners and configure the GitHub release
-  workflow. Build and verify Windows MSI and macOS `.app`/`.dmg` artifacts on
-  native runners. Validate the Linux distribution baseline and AppImage.
+- KineForge's first-party source uses `MIT OR Apache-2.0` and the release
+  version is `0.1.0`. Choose the public package maintainer identity. The
+  local `.deb` uses a reserved placeholder. Audit the final dependency and
+  asset notices using cargo-about on each target.
+- Configure the GitHub publication workflow for the verified native
+  artifacts. Confirm the Linux distribution baseline for the AppImage.
   [cargo-dist workflow](https://axodotdev.github.io/cargo-dist/book/ci/index.html)
 - Sign Windows artifacts using an authorized code-signing account. Sign
   macOS artifacts with Developer ID, submit for notarization, then staple and

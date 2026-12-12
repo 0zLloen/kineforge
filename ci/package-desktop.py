@@ -85,6 +85,7 @@ def stage_desktop(binaries, stage, target, version, build_number, metadata, buil
         "KineForge local unsigned build\n\n" + launch,
         encoding="utf-8", newline="\n",
     )
+    linux.copy_project_notices(Path(metadata["workspace_root"]), docs)
     linux.dependency_metadata(metadata, built, docs, target, version)
     return docs
 

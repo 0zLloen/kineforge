@@ -20,6 +20,7 @@ SPEC.loader.exec_module(desktop)
 MAC = "aarch64-apple-darwin"
 WINDOWS = "x86_64-pc-windows-msvc"
 VERSION = "1.2.3"
+REPO = Path(__file__).resolve().parents[1]
 
 
 def cargo_metadata(root):
@@ -27,6 +28,7 @@ def cargo_metadata(root):
     crate.mkdir(parents=True)
     (crate / "LICENSE-MIT").write_text("Fixture notice text\n", encoding="utf-8")
     return {
+        "workspace_root": str(REPO),
         "workspace_members": ["cli", "trainer"],
         "packages": [
             {"id": "cli", "source": None, "name": "kf-cli", "version": VERSION},
@@ -78,6 +80,11 @@ class DesktopPackageTests(unittest.TestCase):
                 self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
                 notice = zip_file.getinfo("KineForge.app/Contents/Resources/THIRD_PARTY_NOTICES.md")
                 self.assertEqual(stat.S_IMODE(notice.external_attr >> 16), 0o644)
+                resources = "KineForge.app/Contents/Resources"
+                for name in ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE"):
+                    self.assertEqual(zip_file.read(f"{resources}/{name}"), (REPO / name).read_bytes())
+                self.assertEqual(zip_file.read(f"{resources}/ODD-LICENSE-MIT"),
+                                 (REPO / "crates" / "kf-dirgain" / "LICENSE-MIT").read_bytes())
 
     def test_archive_reproducibility_and_artifact_checksums(self):
         with tempfile.TemporaryDirectory() as temp:

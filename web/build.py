@@ -17,6 +17,7 @@ ROOT = WEB.parent
 TARGET = "wasm32-unknown-unknown"
 MARKER = ".kineforge-build"
 SHELL_ASSETS = ("app.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js", "odd.js")
+LICENCE_TEXTS = ("NOTICE", "LICENSE-MIT", "LICENSE-APACHE", "crates/kf-dirgain/LICENSE-MIT")
 BROTLI_QUALITY = 6
 SIZE_CEILING = 6_000_000
 
@@ -86,11 +87,15 @@ def prepare(build, args):
         optimized.replace(wasm)
     for name in SHELL_ASSETS:
         shutil.copyfile(WEB / name, assets / name)
+    (assets / "licenses.txt").write_text(
+        "\n\n".join(f"{name}\n\n{(ROOT / name).read_text(encoding='utf-8').rstrip()}" for name in LICENCE_TEXTS) + "\n",
+        encoding="utf-8", newline="\n",
+    )
 
     version = artifact_hash(assets)
     assets = assets.rename(assets.with_name(version))
     index = (WEB / "index.html").read_text()
-    for name in SHELL_ASSETS:
+    for name in (*SHELL_ASSETS, "licenses.txt"):
         index = index.replace(f'"./{name}"', f'"./assets/{version}/{name}"')
     (build / "index.html").write_text(index)
     shutil.copyfile(WEB / "_headers", build / "_headers")
