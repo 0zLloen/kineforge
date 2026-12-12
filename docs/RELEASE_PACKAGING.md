@@ -68,9 +68,11 @@ image. On Windows, `py -3 ci/package-desktop.py target/local-release --msi`
 stages the executables and builds an unsigned MSI with preinstalled WiX 4 or
 newer. Drop `--dmg` or `--msi` to build the portable archive only. Both tasks
 produce an SBOM, notices, and `SHA256SUMS`. The portable archives normalize
-member order and timestamps. Two earlier unsigned rehearsals produced
-byte-identical ZIP archives on both architectures of macOS and Windows. All
-four native installer hashes differed across those runs. [First rehearsal](https://github.com/0zLloen/kineforge/actions/runs/48945817300) · [Second rehearsal](https://github.com/0zLloen/kineforge/actions/runs/48946061129) · [Apple bundle layout](https://developer.apple.com/go/?id=bundle-structure) · [WiX command line](https://docs.firegiant.com/wix/tools/wixexe/)
+member order and timestamps. The DMG build normalizes HFS+ metadata before
+compressing the filesystem. The MSI build normalizes timestamps and derives
+the package GUID from the normalized installer content. The reproducibility
+check applies to the unsigned files produced with the same build tools and
+`SOURCE_DATE_EPOCH`. [Apple HFS+ format](https://developer.apple.com/library/archive/technotes/tn/tn1150.html) · [MSI package codes](https://learn.microsoft.com/en-us/windows/win32/msi/package-codes)
 
 The **Unsigned release rehearsal** workflow runs on `codex/release-verify/*`
 pushes and manual dispatch. The Windows MSI lane uses pinned WiX 4.0.6 in
@@ -79,6 +81,12 @@ and replay a scripted session from each package. The installer checks use a
 normal Debian or MSI installation followed by removal, or a macOS app copy
 from an attached read-only disk image. The Linux runner also renders a scripted
 benchmark under Xvfb with Mesa Vulkan. [WiX 4.0.6](https://www.nuget.org/packages/wix/4.0.6)
+
+Each macOS and Windows target builds and tests two copies on separate hosted
+runners that check out the same commit at different paths. The final job
+verifies both artifact manifests and compares all four installer pairs
+byte-for-byte. The comparison uses the current workflow attempt's artifacts.
+Rerun all jobs to generate both copies again.
 
 Run `dist plan --output-format=json` with cargo-dist 0.34.0 to review the
 portable archives for both binaries across the six native targets. The

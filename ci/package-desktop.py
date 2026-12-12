@@ -18,6 +18,9 @@ from uuid import NAMESPACE_URL, uuid5
 from xml.etree import ElementTree as ET
 import zipfile
 
+from package_dmg import build_dmg
+from package_msi import normalize_msi
+
 
 def load_linux_helpers():
     location = Path(__file__).with_name("package-linux.py")
@@ -170,17 +173,18 @@ def wix_source(stage, version, architecture):
 
 
 def native_optional_installer(stage, scratch, artifacts, prefix, version, target, args, env):
+    epoch = int(env["SOURCE_DATE_EPOCH"])
     if args.dmg:
-        linux.command(["hdiutil", "create", "-srcfolder", str(stage), "-volname", "KineForge",
-                       "-fs", "HFS+", "-format", "UDZO", str(artifacts / f"{prefix}.dmg")],
-                      cwd=scratch, env=env)
+        build_dmg(stage, scratch, artifacts / f"{prefix}.dmg", epoch, env)
     if args.msi:
         architecture = WINDOWS_ARCHITECTURES[target]
         (scratch / "KineForge.wxs").write_bytes(wix_source(stage, version, architecture))
         installer_name = f"{prefix}.msi"
         linux.command(["wix", "build", "-arch", architecture, "-bindpath", str(stage),
                        "-out", installer_name, "KineForge.wxs"], cwd=scratch, env=env)
-        shutil.copyfile(scratch / installer_name, artifacts / installer_name)
+        installer = scratch / installer_name
+        normalize_msi(installer, epoch)
+        installer.rename(artifacts / installer_name)
 
 
 def package(args):
