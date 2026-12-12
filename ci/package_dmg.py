@@ -4,6 +4,8 @@ import hashlib
 from pathlib import Path
 import struct
 import subprocess
+import sys
+import time
 
 
 HFS_TIME_OFFSET = 2_082_844_800  # Seconds from 1904-01-01 to the Unix epoch.
@@ -141,16 +143,32 @@ def canonicalize_udif(artifact):
         image.write(bytes(16))
 
 
+def create_apm(stage, scratch, raw, env):
+    command = ["hdiutil", "create", "-srcfolder", stage, "-volname", "KineForge", "-fs", "HFS+",
+               "-layout", "SPUD", "-format", "UDTO", raw]
+    for attempt in range(3):
+        result = subprocess.run(command, cwd=scratch, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.stderr:
+            sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
+        busy = result.stderr.rstrip().splitlines()[-1:] == [b"hdiutil: create failed - Resource busy"]
+        if result.returncode and busy and attempt < 2:
+            # DiskImages can briefly keep its private build volume busy.
+            raw.unlink(missing_ok=True)
+            time.sleep(attempt + 1)
+            continue
+        result.check_returncode()
+        return
+
+
 def build_dmg(stage, scratch, artifact, epoch, env):
     """Build and validate a compressed macOS disk image without mounting it."""
-    env = {**env, "TZ": "UTC"}
+    env = {**env, "LC_ALL": "C", "TZ": "UTC"}
 
     def hdiutil(*args):
         subprocess.run(["hdiutil", *args], cwd=scratch, env=env, check=True, stdout=subprocess.PIPE)
 
     raw = Path(scratch) / "KineForge.cdr"
-    hdiutil("create", "-srcfolder", stage, "-volname", "KineForge", "-fs", "HFS+",
-            "-layout", "SPUD", "-format", "UDTO", raw)
+    create_apm(stage, scratch, raw, env)
     image = bytearray(raw.read_bytes())
     canonicalize_apm(image, epoch)
     raw.write_bytes(image)
