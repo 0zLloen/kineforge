@@ -1,0 +1,21 @@
+:root {
+  --black: #0a1018;
+  --base: #0d1620;
+  --plate: #111e2a;
+  --line: #345064;
+  --faint: #213341;
+  --text: #e8f4fc;
+  --soft: #b0c6d6;
+  --muted: #95afc2;
+  --ice: #a0e8ff;
+  --warning: #ffd187;
+  --error: #ffafad;
+  --chart-grid: #345064;
+  --chart-zero: #7895a8;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+}

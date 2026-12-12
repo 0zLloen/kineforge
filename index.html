@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0a1018">
+  <meta name="theme-color" content="#0e1013">
   <title>KineForge</title>
-  <link rel="stylesheet" href="./assets/6d633502d7ee17a6/signal-tokens.css">
-  <link rel="stylesheet" href="./assets/6d633502d7ee17a6/styles.css">
-  <script type="module" src="./assets/6d633502d7ee17a6/app.js"></script>
+  <link rel="stylesheet" href="./assets/0a94eb3af5cb64c2/signal-tokens.css">
+  <link rel="stylesheet" href="./assets/0a94eb3af5cb64c2/styles.css">
+  <script type="module" src="./assets/0a94eb3af5cb64c2/app.js"></script>
 </head>
 <body>
   <svg class="motion-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -17,11 +17,22 @@
         <path class="motion-line" d="M4 8h8M8 4v8"/>
       </symbol>
       <symbol id="motion-static" viewBox="0 0 320 144">
-        <use href="#diagram-home-mark" x="35" y="64" width="16" height="16"/>
-        <path class="motion-guide" d="M51 72h206"/>
-        <path class="motion-line" d="M43 40v10m0-5h226m0-5v10M49 42l-6 3 6 3m214-6 6 3-6 3"/>
-        <circle class="motion-target" cx="269" cy="72" r="12"/>
-        <circle class="motion-dot" cx="269" cy="72" r="2"/>
+        <g transform="translate(160 72)" fill="none" stroke="var(--chart-zero)" stroke-width=".5">
+          <circle r="18"/><circle r="36"/><circle r="54"/>
+          <circle r="58" stroke-width="2" stroke-dasharray=".4 3.396"/>
+          <path stroke-dasharray="2 2" d="M-54 0H54M0-54V54M-38-38L38 38M-38 38L38-38"/>
+          <g fill="var(--base)" stroke-width="1">
+            <circle cx="-54" r="3.5"/><circle cx="54" r="3.5"/>
+            <circle cy="-54" r="3.5"/><circle cy="54" r="3.5"/>
+            <circle cx="-38" cy="-38" r="3.5"/><circle cx="-38" cy="38" r="3.5"/>
+            <circle cx="38" cy="38" r="3.5"/>
+          </g>
+          <path class="motion-line" d="M0 0L38-38m5-5 9-9h22"/>
+          <circle class="motion-target" cx="38" cy="-38" r="7"/>
+          <circle class="motion-dot" cx="38" cy="-38" r="4.5"/>
+          <text x="56" y="-55" fill="var(--accent)" stroke="none" font-size="7">45°</text>
+          <circle r="5" fill="var(--base)"/><path stroke="var(--text)" d="M-3 0H3M0-3V3"/>
+        </g>
       </symbol>
       <symbol id="motion-dynamic" viewBox="0 0 320 144">
         <path class="motion-guide" d="M46 111 135 84"/>
@@ -79,8 +90,7 @@
           <span class="brand-mark" aria-hidden="true"></span>KineForge
         </button>
         <nav class="navigation" aria-label="Main">
-          <button type="button" data-screen="home" class="current" aria-current="page" aria-controls="screen-home">Home</button>
-          <button type="button" data-screen="scenarios" aria-controls="screen-scenarios">Scenarios</button>
+          <button type="button" data-screen="home" class="current" aria-current="page" aria-controls="screen-home">Train</button>
           <button type="button" data-screen="results" aria-controls="screen-results">Results</button>
           <button type="button" data-screen="settings" aria-controls="screen-settings">Settings</button>
           <button type="button" data-screen="system" aria-controls="screen-system">System</button>
@@ -91,117 +101,114 @@
 
     <main class="frame">
       <section id="screen-home" aria-labelledby="home-scenario">
-        <section class="home-feature">
-          <div class="play-side">
-            <p class="continuation">Last scenario</p>
-            <h1 id="home-scenario" tabindex="-1">Static Flick</h1>
-            <p id="home-scenario-description">Acquire one stationary target at a time across eight directions.</p>
-            <div class="actions">
-              <button type="button" class="primary play-button" id="practice-pointer" disabled>Play</button>
-              <button type="button" class="subaction" id="choose-scenario" data-screen="scenarios">Change scenario</button>
+        <aside aria-labelledby="scenarios-heading">
+          <h2 id="scenarios-heading">Scenarios</h2>
+          <div class="scenario-list">
+            <h3>Flicking</h3>
+            <button type="button" data-scenario="flick.static" aria-pressed="true"
+                data-description="Acquire one stationary target at a time across eight directions." data-radius="0.75–1.5°" data-property="Motion" data-value="Stationary">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <circle cx="50" cy="24" r="18"/><circle cx="50" cy="24" r="12" opacity=".55"/><path d="M50 1v10m0 26v10M27 24h10m26 0h10"/>
+                <circle cx="50" cy="24" r="5" fill="currentColor"/>
+              </svg>Static Flick
+            </button>
+            <button type="button" data-scenario="flick.dynamic" aria-pressed="false"
+                data-description="Intercept moving targets." data-radius="0.75–1.5°" data-property="Speed scale" data-value="7°/s">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <path d="M9 34L51 17M21 21l17-7M33 35l23-9"/><circle cx="69" cy="17" r="12"/>
+                <circle cx="69" cy="17" r="6" fill="currentColor"/>
+              </svg>Dynamic Flick
+            </button>
+            <button type="button" data-scenario="flick.centre_out" aria-pressed="false"
+                data-description="Alternate home and peripheral targets." data-radius="0.75–1.5°" data-property="Offset" data-value="5–14°">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <circle cx="50" cy="24" r="7"/><path d="M50 6V1m0 41v5M33 24H13m54 0h20M37 11l-6-6m32 32 6 6M37 37l-6 6M63 11l6-6"/><circle cx="87" cy="24" r="5"/>
+                <circle cx="50" cy="24" r="3" fill="currentColor"/>
+              </svg>Centre-out
+            </button>
+            <button type="button" data-scenario="flick.switching" aria-pressed="false"
+                data-description="Choose between four simultaneous targets." data-radius="0.75–1.1°" data-property="Targets" data-value="4 at once">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <path stroke-dasharray="3 4" d="M15 29L39 10l21 26 25-22"/><circle cx="15" cy="29" r="6"/><circle cx="39" cy="10" r="6"/><circle cx="60" cy="36" r="6"/><circle cx="85" cy="14" r="6"/>
+                <circle cx="60" cy="36" r="6" fill="currentColor"/>
+              </svg>Switching
+            </button>
+            <button type="button" data-scenario="flick.reflex" aria-pressed="false"
+                data-description="React to targets that expire." data-radius="0.75–1.5°" data-property="Lifetime" data-value="450 ms">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <circle cx="50" cy="26" r="17" stroke-dasharray="87 20" transform="rotate(-20 50 26)"/><path d="M45 2h10m-5 0v7m0 17 10-10m-29-3-3-3"/>
+                <circle cx="50" cy="26" r="4" fill="currentColor"/>
+              </svg>Reflex
+            </button>
+            <button type="button" data-scenario="flick.precision" aria-pressed="false"
+                data-description="Land accurate shots on small targets." data-radius="0.30–0.45°" data-property="Motion" data-value="Stationary">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <circle cx="50" cy="24" r="9"/><path d="M30 15V5h10m20 0h10v10m0 18v10H60m-20 0H30V33M50 15v4m0 10v4m5-9h4m-18 0h4"/>
+                <circle cx="50" cy="24" r="2" fill="currentColor"/>
+              </svg>Precision
+            </button>
+            <h3>Tracking</h3>
+            <button type="button" data-scenario="tracking.smooth" aria-pressed="false"
+                data-description="Follow a continuously moving target for 20 seconds." data-radius="1.25°" data-property="Amplitude" data-value="6°">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <path d="M5 31Q25 -10 50 24T95 17"/>
+                <circle cx="50" cy="24" r="6" fill="currentColor"/>
+              </svg>Smooth Tracking
+            </button>
+            <button type="button" data-scenario="tracking.reactive" aria-pressed="false"
+                data-description="Correct as the target changes direction for 20 seconds." data-radius="1.25°" data-property="Segment" data-value="330 ms">
+              <svg viewBox="0 0 100 48" aria-hidden="true">
+                <path d="M7 36l22-25 16 24 20-25 16 19 12-10"/>
+                <circle cx="65" cy="10" r="6" fill="currentColor"/>
+              </svg>Reactive Tracking
+            </button>
+          </div>
+        </aside>
+        <div class="workbench">
+          <div class="scenario-title">
+            <h1 id="home-scenario" tabindex="-1" aria-live="polite">Static Flick</h1>
+            <button type="button" class="primary play-button" id="practice-pointer" disabled>Play</button>
+          </div>
+          <p id="home-scenario-description"></p>
+          <div class="demo">
+            <div class="demo-stage">
+              <canvas id="demo-room" aria-hidden="true"></canvas>
+              <canvas id="demo-field" role="img" aria-label="Computer demonstration"></canvas>
+              <svg id="demo-diagram" class="motion-diagram" viewBox="0 0 320 144" role="img" aria-label="Target motion" hidden>
+                <use id="home-art-use" href="#motion-static"/>
+              </svg>
+              <span id="demo-state" role="status">Loading demo…</span>
+              <span id="demo-stats"></span>
             </div>
-            <p class="play-note" id="home-play-guidance" role="status">Mouse practice · sessions stay unrecorded</p>
+            <div class="demo-controls">
+              <button type="button" id="demo-toggle" aria-label="Pause demo" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4v16H5zM15 4h4v16h-4z"/></svg>
+              </button>
+              <button type="button" id="demo-restart" aria-label="Restart demo" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg>
+              </button>
+              <input type="range" id="demo-time" min="0" max="12" value="0" step="0.01" aria-label="Demo time in seconds" disabled>
+              <span id="demo-clock">0:00 / 0:12</span>
+              <button type="button" id="demo-guide" aria-label="Motion diagram" aria-pressed="false" aria-controls="demo-diagram">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7 3 21m10-14 8 14M5 13q7 8 14 0"/><circle cx="12" cy="5" r="2.5"/></svg>
+                <span>Diagram</span>
+              </button>
+            </div>
+          </div>
+          <dl class="scenario-details">
+            <div><dt>Angular radius</dt><dd id="demo-radius"></dd></div>
+            <div><dt>Distance</dt><dd>10 m</dd></div>
+            <div><dt id="demo-property"></dt><dd id="demo-value"></dd></div>
+          </dl>
+          <div class="practice-info">
+            <p id="home-play-guidance" role="status">Mouse practice stays unrecorded.</p>
             <button type="button" class="subaction" id="home-scripted-link" data-screen="system" data-section="system-scripted" hidden>Open scripted trial</button>
           </div>
-          <figure class="home-diagram">
-            <figcaption class="diagram-head"><strong>Target acquisition</strong><span>Preset diagram</span></figcaption>
-            <svg class="motion-diagram" viewBox="0 0 320 144" role="img" aria-label="Target motion for the selected preset">
-              <use id="home-art-use" href="#motion-static"/>
-            </svg>
-            <p class="diagram-foot" id="home-diagram-label">Stationary target · 8 directions · 10 m depth</p>
-          </figure>
-        </section>
-        <div class="home-lower">
-          <section aria-labelledby="home-results-heading">
-            <div class="section-head">
-              <h2 id="home-results-heading">Saved results</h2>
-              <button type="button" class="subaction" data-screen="results">Open results</button>
-            </div>
-            <div class="table-scroll">
-              <table class="saved-table">
-                <thead><tr><th scope="col">Scenario</th><th scope="col">Score</th><th scope="col">Hits</th><th scope="col">Elapsed</th></tr></thead>
-                <tbody id="home-results"><tr><td colspan="4">No saved results in this browser.</td></tr></tbody>
-              </table>
-            </div>
-          </section>
-          <section aria-labelledby="home-system-heading">
-            <div class="section-head">
-              <h2 id="home-system-heading">System</h2>
-              <button type="button" class="subaction" data-screen="system">Open diagnostics</button>
-            </div>
-            <dl class="instrument-grid">
-              <div><dt>Browser cadence</dt><dd id="home-refresh" class="measurement">—</dd></div>
-              <div><dt>Browser frame interval</dt><dd id="home-timing" class="measurement">—</dd></div>
-              <div><dt>Input source</dt><dd id="home-input">Idle</dd></div>
-              <div><dt>Recording</dt><dd id="home-recording">Checking…</dd></div>
-            </dl>
-          </section>
-        </div>
-      </section>
-
-      <section id="screen-scenarios" class="screen" aria-labelledby="scenarios-heading" hidden>
-        <header class="screen-heading">
-          <h1 id="scenarios-heading" tabindex="-1">Scenarios</h1>
-          <div class="scenario-control panel">
-            <label for="scenario">Selected scenario</label>
-            <select id="scenario" disabled>
-              <option value="flick.static">Static Flick</option>
-              <option value="flick.dynamic">Dynamic Flick</option>
-              <option value="flick.centre_out">Centre-out</option>
-              <option value="flick.switching">Switching</option>
-              <option value="flick.reflex">Reflex</option>
-              <option value="flick.precision">Precision</option>
-              <option value="tracking.smooth">Smooth Tracking</option>
-              <option value="tracking.reactive">Reactive Tracking</option>
-            </select>
-          </div>
-        </header>
-        <div class="scenario-grid">
-          <button type="button" class="scenario-card selected" data-scenario="flick.static" data-diagram-label="Stationary target · 8 directions · 10 m depth" aria-pressed="true" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-static"/></svg>
-            <strong>Static Flick</strong><span class="scenario-skill" data-scenario-description>Acquire stationary targets.</span>
-            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
-          </button>
-          <button type="button" class="scenario-card" data-scenario="flick.dynamic" data-diagram-label="Constant world-space velocity · 7°/s configured scale · 10 m depth" aria-pressed="false" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-dynamic"/></svg>
-            <strong>Dynamic Flick</strong><span class="scenario-skill" data-scenario-description>Intercept moving targets.</span>
-            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Speed scale <b>7°/s</b></span></span>
-          </button>
-          <button type="button" class="scenario-card" data-scenario="flick.centre_out" data-diagram-label="Home and peripheral targets · 5–14° offset · 10 m depth" aria-pressed="false" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-centre_out"/></svg>
-            <strong>Centre-out</strong><span class="scenario-skill" data-scenario-description>Alternate home and peripheral targets.</span>
-            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
-          </button>
-          <button type="button" class="scenario-card" data-scenario="flick.switching" data-diagram-label="4 concurrent stationary targets · 9–14° offset · 10 m depth" aria-pressed="false" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-switching"/></svg>
-            <strong>Switching</strong><span class="scenario-skill" data-scenario-description>Choose between four simultaneous targets.</span>
-            <span class="scenario-properties"><span>Angular radius <b>0.75–1.1°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
-          </button>
-          <button type="button" class="scenario-card" data-scenario="flick.reflex" data-diagram-label="Stationary target · 450 ms lifetime · 10 m depth" aria-pressed="false" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-reflex"/></svg>
-            <strong>Reflex</strong><span class="scenario-skill" data-scenario-description>React to targets that expire.</span>
-            <span class="scenario-properties"><span>Angular radius <b>0.75–1.5°</b></span><span>Distance <b>10 m</b></span><span>Lifetime <b>450 ms</b></span></span>
-          </button>
-          <button type="button" class="scenario-card" data-scenario="flick.precision" data-diagram-label="Stationary target · 0.30–0.45° angular radius · 10 m depth" aria-pressed="false" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-precision"/></svg>
-            <strong>Precision</strong><span class="scenario-skill" data-scenario-description>Land accurate shots on small targets.</span>
-            <span class="scenario-properties"><span>Angular radius <b>0.30–0.45°</b></span><span>Distance <b>10 m</b></span><span>Motion <b>Stationary</b></span></span>
-          </button>
-          <button type="button" class="scenario-card" data-scenario="tracking.smooth" data-diagram-label="Continuous path · 6° configured amplitude · 20 s limit" aria-pressed="false" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-smooth"/></svg>
-            <strong>Smooth Tracking</strong><span class="scenario-skill" data-scenario-description>Follow a continuously moving target.</span>
-            <span class="scenario-properties"><span>Angular radius <b>1.25°</b></span><span>Distance <b>10 m</b></span><span>Motion amplitude <b>6°</b></span></span>
-          </button>
-          <button type="button" class="scenario-card" data-scenario="tracking.reactive" data-diagram-label="Segmented path · 330 ms per segment · 20 s limit" aria-pressed="false" disabled>
-            <svg class="motion-diagram" viewBox="0 0 320 144" aria-hidden="true"><use href="#motion-reactive"/></svg>
-            <strong>Reactive Tracking</strong><span class="scenario-skill" data-scenario-description>Correct as the target changes direction.</span>
-            <span class="scenario-properties"><span>Angular radius <b>1.25°</b></span><span>Distance <b>10 m</b></span><span>Motion scale <b>6°</b></span></span>
-          </button>
         </div>
       </section>
 
       <section id="screen-results" class="screen" aria-labelledby="results-heading" hidden>
-        <button type="button" class="subaction back" data-screen="home">Back to Home</button>
+        <button type="button" class="subaction back" data-screen="home">Back to training</button>
         <header class="results-top">
           <div>
             <h1 id="results-heading" tabindex="-1">Results</h1>
@@ -251,6 +258,12 @@
           <div class="section-head"><h2 id="session-heading">Session files</h2><button type="button" id="export-session" disabled>Export session</button></div>
           <p id="result-provenance"></p>
           <p id="result-session-id" class="measurement"></p>
+          <div class="table-scroll">
+            <table class="saved-table" aria-label="Recent recordings">
+              <thead><tr><th scope="col">Scenario</th><th scope="col">Score</th><th scope="col">Hits</th><th scope="col">Elapsed</th></tr></thead>
+              <tbody id="recent-results"><tr><td colspan="4">No saved results in this browser.</td></tr></tbody>
+            </table>
+          </div>
           <div class="session-actions">
             <label for="saved-sessions">Local recordings
               <select id="saved-sessions" disabled><option value="">No saved sessions</option></select>
@@ -337,7 +350,18 @@
           <section class="panel diagnostics-panel" id="system-scripted" tabindex="-1" aria-labelledby="scripted-heading">
             <h2 id="scripted-heading">Scripted trial</h2>
             <p>Run a reproducible trial with generated input. The browser saves a recording when local storage is available.</p>
-            <div class="actions"><button type="button" id="start-session" disabled>Run scripted trial</button><button type="button" class="subaction" data-screen="scenarios">Change scenario</button></div>
+            <label for="scenario">Scenario</label>
+            <select id="scenario" disabled>
+              <option value="flick.static">Static Flick</option>
+              <option value="flick.dynamic">Dynamic Flick</option>
+              <option value="flick.centre_out">Centre-out</option>
+              <option value="flick.switching">Switching</option>
+              <option value="flick.reflex">Reflex</option>
+              <option value="flick.precision">Precision</option>
+              <option value="tracking.smooth">Smooth Tracking</option>
+              <option value="tracking.reactive">Reactive Tracking</option>
+            </select>
+            <div class="actions"><button type="button" id="start-session" disabled>Run scripted trial</button></div>
           </section>
           <section class="panel diagnostics-panel odd-panel" id="system-odd" tabindex="-1" aria-labelledby="odd-heading">
             <h2 id="odd-heading">ODD mouse profile</h2>
@@ -354,7 +378,7 @@
             <p role="status" id="odd-status"></p>
           </section>
         </div>
-        <p class="system-notices"><a href="./assets/6d633502d7ee17a6/licenses.txt">Licences and notices</a></p>
+        <p class="system-notices"><a href="./assets/0a94eb3af5cb64c2/licenses.txt">Licences and notices</a></p>
       </section>
       <noscript>Enable JavaScript to run the trainer and inspect local sessions.</noscript>
     </main>

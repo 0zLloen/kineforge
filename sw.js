@@ -1,7 +1,7 @@
-const cacheName = "kineforge-" + "6d633502d7ee17a6";
+const cacheName = "kineforge-" + "0a94eb3af5cb64c2";
 const shell = new URL("./", self.location.href);
 const indexPath = new URL("./index.html", shell).pathname;
-const assets = new Set(["./assets/6d633502d7ee17a6/app.js","./assets/6d633502d7ee17a6/fonts/barlow-bold.ttf","./assets/6d633502d7ee17a6/fonts/barlow-medium.ttf","./assets/6d633502d7ee17a6/fonts/barlow-semibold.ttf","./assets/6d633502d7ee17a6/fonts/pt-mono.ttf","./assets/6d633502d7ee17a6/licenses.txt","./assets/6d633502d7ee17a6/odd.js","./assets/6d633502d7ee17a6/offline.js","./assets/6d633502d7ee17a6/pkg/kf_web.js","./assets/6d633502d7ee17a6/pkg/kf_web_bg.wasm","./assets/6d633502d7ee17a6/pointer.js","./assets/6d633502d7ee17a6/results.js","./assets/6d633502d7ee17a6/signal-tokens.css","./assets/6d633502d7ee17a6/storage-worker.js","./assets/6d633502d7ee17a6/storage.js","./assets/6d633502d7ee17a6/styles.css"].map((asset) => new URL(asset, shell).href));
+const assets = new Set(["./assets/0a94eb3af5cb64c2/app.js","./assets/0a94eb3af5cb64c2/demo.js","./assets/0a94eb3af5cb64c2/fonts/barlow-bold.ttf","./assets/0a94eb3af5cb64c2/fonts/barlow-medium.ttf","./assets/0a94eb3af5cb64c2/fonts/barlow-semibold.ttf","./assets/0a94eb3af5cb64c2/fonts/pt-mono.ttf","./assets/0a94eb3af5cb64c2/licenses.txt","./assets/0a94eb3af5cb64c2/odd.js","./assets/0a94eb3af5cb64c2/offline.js","./assets/0a94eb3af5cb64c2/pkg/kf_web.js","./assets/0a94eb3af5cb64c2/pkg/kf_web_bg.wasm","./assets/0a94eb3af5cb64c2/pointer.js","./assets/0a94eb3af5cb64c2/results.js","./assets/0a94eb3af5cb64c2/room.js","./assets/0a94eb3af5cb64c2/signal-tokens.css","./assets/0a94eb3af5cb64c2/storage-worker.js","./assets/0a94eb3af5cb64c2/storage.js","./assets/0a94eb3af5cb64c2/styles.css"].map((asset) => new URL(asset, shell).href));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
