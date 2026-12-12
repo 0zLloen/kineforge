@@ -4,6 +4,7 @@ description = "KineForge input capture: per-platform raw mouse backends, wait-fr
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Not `workspace = true`: OS APIs need FFI. Unsafe is denied here and allowed

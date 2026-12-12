@@ -34,7 +34,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - if: matrix.platform == 'linux'
-        run: python3 ci/package-linux.py --deb target/rehearsal
+        name: Build Linux archives, Debian package, and AppImage
+        run: |
+          sh ci/fetch-appimage-tools.sh "$RUNNER_TEMP/kf-appimage"
+          python3 ci/package-linux.py --deb --appimage-tool "$RUNNER_TEMP/kf-appimage/appimagetool" \
+            --appimage-runtime "$RUNNER_TEMP/kf-appimage/runtime" target/rehearsal
       - if: matrix.platform == 'mac'
         run: python3 ci/package-desktop.py --dmg target/rehearsal
       - name: Set up the pinned WiX tool in runner scratch space
@@ -49,15 +53,23 @@ jobs:
         run: python ci/package-desktop.py target/rehearsal
       - if: env.BUILD_MSI == 'true'
         run: python ci/package-desktop.py --msi target/rehearsal
-      - name: Verify checksums and run extracted programs
-        if: matrix.platform != 'windows'
-        run: python3 ci/smoke-package.py target/rehearsal
-      - name: Verify checksums and run extracted programs
+      - name: Install Linux virtual display and software Vulkan dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libvulkan1 mesa-vulkan-drivers libxkbcommon0
+      - name: Test Debian installation, virtual display, and AppImage
+        if: matrix.platform == 'linux'
+        run: python3 ci/smoke-package.py --install --appimage target/rehearsal
+      - name: Test the macOS app copied from the disk image
+        if: matrix.platform == 'mac'
+        run: python3 ci/smoke-package.py --install target/rehearsal
+      - name: Test the Windows portable archive
         if: matrix.platform == 'windows' && env.BUILD_MSI != 'true'
         run: python ci/smoke-package.py target/rehearsal
-      - name: Verify checksums and run extracted programs from ZIP and MSI
+      - name: Test Windows MSI installation and removal
         if: env.BUILD_MSI == 'true'
-        run: python ci/smoke-package.py --msi target/rehearsal
+        run: python ci/smoke-package.py --install --msi target/rehearsal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-${{ matrix.os }}

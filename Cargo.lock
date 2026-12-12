@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "kf-analytics"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "kf-core",
  "kf-sim",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "kf-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "arrow-array",
  "evdev",
@@ -1275,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "kf-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libm",
  "serde",
@@ -1284,7 +1284,7 @@ dependencies = [
 
 [[package]]
 name = "kf-dirgain"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libm",
  "serde_json",
@@ -1292,7 +1292,7 @@ dependencies = [
 
 [[package]]
 name = "kf-dirgain-oracle"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cc",
  "kf-dirgain",
@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "kf-input"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "js-sys",
  "kf-core",
@@ -1319,7 +1319,7 @@ dependencies = [
 
 [[package]]
 name = "kf-render"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1330,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "kf-sim"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "kf-core",
  "kf-dirgain",
@@ -1340,7 +1340,7 @@ dependencies = [
 
 [[package]]
 name = "kf-store"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "kf-core",
  "kf-telemetry",
@@ -1351,7 +1351,7 @@ dependencies = [
 
 [[package]]
 name = "kf-telemetry"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1368,7 +1368,7 @@ dependencies = [
 
 [[package]]
 name = "kf-trainer"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "allocation-counter",
  "egui",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "kf-web"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "js-sys",
  "kf-analytics",
@@ -2524,9 +2524,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

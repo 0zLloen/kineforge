@@ -226,7 +226,12 @@ N2 for the trainer. [wgpu issue #9937](https://github.com/gfx-rs/wgpu/issues/993
 | own log format | low | spec + reader + validator + golden files; Parquet export |
 | ODD port | low | C oracle, vectors, differential fuzzer |
 
-**Licensing.** The selected direct dependencies are MIT and/or Apache-2.0 (winit: Apache-2.0 only; libm: MIT; AccessKit metadata MIT OR Apache-2.0). The Parquet codec dependencies are **BSD-3-Clause** (`zstd`/`zstd-sys`, `snap`) and `brotli` is BSD-3-Clause AND MIT if enabled — all permissive. The `hidapi` crate and the bundled C hidapi library (whose upstream offers a choice of licences including a BSD-style one) are to be confirmed by cargo-deny/cargo-about against the actual tree. No GPL/LGPL, no attribution-badge licences (Slint rejected partly for this), no proprietary runtime components. cargo-deny enforces an allow-list (MIT, Apache-2.0, BSD-3-Clause, Zlib, Unicode-3.0 — finalised against the real tree); cargo-about generates notices. ODD is MIT. KineForge's own licence is your decision (MIT OR Apache-2.0 would match the ecosystem).
+**Licensing.** The selected direct dependencies are MIT and/or Apache-2.0 (winit: Apache-2.0 only; libm: MIT; AccessKit metadata MIT OR Apache-2.0). The Parquet codec dependencies are **BSD-3-Clause** (`zstd`/`zstd-sys`, `snap`) and `brotli` is BSD-3-Clause AND MIT if enabled — all permissive. The `hidapi` crate and the bundled C hidapi library (whose upstream offers a choice of licences including a BSD-style one) are to be confirmed by cargo-deny/cargo-about against the actual tree. No GPL/LGPL, no attribution-badge licences (Slint rejected partly for this), no proprietary runtime components. cargo-deny enforces an allow-list (MIT, Apache-2.0, BSD-3-Clause, Zlib, Unicode-3.0 — finalised against the real tree); cargo-about generates notices.
+
+KineForge's own source is available under either the [MIT License](../LICENSE-MIT)
+or the [Apache License, Version 2.0](../LICENSE-APACHE). The Rust port and C oracle
+contain Open Directional DPI material under the upstream MIT licence. See the
+[project notice](../NOTICE) for attribution and upstream notices.
 
 **M7 licence exceptions.** `deny.toml` permits ISC for `libloading` 0.8.9
 and OFL-1.1 and Ubuntu-font-1.0 for `epaint_default_fonts` 0.37.0. Include the

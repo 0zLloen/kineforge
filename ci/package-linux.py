@@ -42,6 +42,12 @@ def build(root, target_dir, target, env, offline):
     return metadata, built
 
 
+def copy_project_notices(root, destination):
+    for name in ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE"):
+        shutil.copyfile(root / name, destination / name)
+    shutil.copyfile(root / "crates" / "kf-dirgain" / "LICENSE-MIT", destination / "ODD-LICENSE-MIT")
+
+
 def package_reference(package):
     name_version = f"{package['name']}@{package['version']}"
     return f"pkg:cargo/{name_version}" if package["source"] else f"kineforge:{name_version}"
@@ -164,6 +170,22 @@ def make_deb(stage, scratch, artifact, version, architecture, env):
              str(artifact)], cwd=packaging, env=env)
 
 
+def make_appimage(stage, scratch, artifact, architecture, tool, runtime, env):
+    appdir = scratch / "KineForge.AppDir"
+    shutil.copytree(stage, appdir / "usr")
+    resources = Path(__file__).with_name("appimage")
+    for name in ("AppRun", "kineforge.desktop", "kineforge.svg"):
+        shutil.copyfile(resources / name, appdir / name)
+    epoch = int(env["SOURCE_DATE_EPOCH"])
+    for path in [*appdir.rglob("*"), appdir]:
+        executable = path.is_dir() or path.parent == appdir / "usr" / "bin" or path == appdir / "AppRun"
+        path.chmod(0o755 if executable else 0o644)
+        os.utime(path, (epoch, epoch))
+    appimage_env = {**env, "ARCH": architecture, "APPIMAGE_EXTRACT_AND_RUN": "1"}
+    command([str(tool), "--no-appstream", "--runtime-file", str(runtime), str(appdir), str(artifact)],
+            cwd=scratch, env=appimage_env)
+
+
 def package(args):
     root = Path(__file__).resolve().parents[1]
     output = args.output.resolve()
@@ -218,12 +240,16 @@ def package(args):
             "The graphical trainer needs a desktop session and working Vulkan graphics driver.\n",
             encoding="utf-8",
         )
+        copy_project_notices(root, docs)
         dependency_metadata(metadata, built, docs, target, version)
         make_archive(stage, artifacts / f"{prefix}.tar.gz", prefix, epoch)
         shutil.copyfile(docs / "sbom.cdx.json", artifacts / f"{prefix}.sbom.cdx.json")
         if args.deb:
             architecture = ARCHITECTURES[target]
             make_deb(stage, scratch, artifacts / f"kineforge_{version}_{architecture}.deb", version, architecture, env)
+        if args.appimage_tool:
+            make_appimage(stage, scratch, artifacts / f"{prefix}.AppImage", target.split("-")[0],
+                          args.appimage_tool.resolve(), args.appimage_runtime.resolve(), env)
         hashes = []
         for path in sorted(artifacts.iterdir()):
             with path.open("rb") as content:
@@ -238,7 +264,11 @@ def main():
     parser.add_argument("output", type=Path, help="New directory for archives, SBOM, and SHA256SUMS")
     parser.add_argument("--offline", action="store_true", help="Use dependencies already in the Cargo cache")
     parser.add_argument("--deb", action="store_true", help="Also build a local Debian package using dpkg-dev")
+    parser.add_argument("--appimage-tool", type=Path, help="Also build an AppImage using this pinned appimagetool executable")
+    parser.add_argument("--appimage-runtime", type=Path, help="Local, pinned AppImage runtime for the native architecture")
     args = parser.parse_args()
+    if bool(args.appimage_tool) != bool(args.appimage_runtime):
+        parser.error("--appimage-tool and --appimage-runtime must be provided together")
     try:
         package(args)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

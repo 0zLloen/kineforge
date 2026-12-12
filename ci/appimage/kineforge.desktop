@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=KineForge
+Exec=kf-trainer
+Icon=kineforge
+Categories=Game;
+Terminal=false
