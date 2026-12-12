@@ -49,7 +49,7 @@ async function stopRecording(page) {
 }
 
 async function selectScenario(page, id) {
-  await openScreen(page, 'scenarios');
+  await openScreen(page, 'home');
   const card = page.locator(`[data-scenario="${id}"]`);
   await card.click();
   assert.equal(await card.getAttribute('aria-pressed'), 'true');
@@ -543,8 +543,40 @@ async function scenarioRendering(origin) {
     const scenario = page.locator('#scenario');
     const ids = await scenario.locator('option').evaluateAll(options => options.map(option => option.value));
     assert.equal(ids.length, 8);
+    const time = page.locator('#demo-time');
+    const toggle = page.locator('#demo-toggle');
+    const guide = page.locator('#demo-guide');
+    const waitForDemo = () => page.waitForFunction(() => document.querySelector('#demo-time').valueAsNumber > 0);
+    await waitForDemo();
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-label'), 'Resume demo');
+    await time.fill('4');
+    const hits = await page.locator('#demo-stats').textContent();
+    assert.match(hits, /^[1-9]\d* hits$/);
+    await time.fill('0');
+    assert.equal(await page.locator('#demo-stats').textContent(), '0 hits');
+    await time.fill('4');
+    assert.equal(await page.locator('#demo-stats').textContent(), hits);
+    await guide.click();
+    assert.equal(await page.locator('#demo-diagram').isVisible(), true);
+    assert.equal(await toggle.isDisabled(), true);
+    await guide.click();
+    assert.equal(await time.inputValue(), '4');
+    await time.fill('12');
+    assert.equal(await toggle.getAttribute('aria-label'), 'Replay demo');
+    await toggle.click();
+    await waitForDemo();
+    assert.ok(Number(await time.inputValue()) < 4);
+    await page.locator('#demo-restart').click();
+    assert.equal(await page.evaluate(() => window.kineforge.recordingId()), null);
+    assert.equal(await page.evaluate(() => document.pointerLockElement), null);
+    await recordState(page, 'idle');
     for (const id of ids) {
       await selectScenario(page, id);
+      await waitForDemo();
+      assert.equal(await toggle.getAttribute('aria-label'), 'Pause demo');
+      assert.equal(await page.locator('#demo-diagram').isVisible(), false);
+      assert.equal(await page.locator('#home-scenario').textContent(), await scenario.locator('option:checked').textContent());
       await startScripted(page);
       await recordState(page, 'recording');
       await page.waitForFunction(tracks => tracks

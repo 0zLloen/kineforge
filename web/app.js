@@ -9,13 +9,14 @@ import {
 import { registerOffline } from "./offline.js";
 import { PointerPractice, requestPracticeLock } from "./pointer.js";
 import { connectOdd } from "./odd.js";
+import { createDemo } from "./demo.js";
 import { clearResults, renderResults } from "./results.js";
 
 const $ = (id) => document.getElementById(id);
 const training = $("training");
 const arena = $("arena");
 const scenario = $("scenario");
-const pages = Object.fromEntries(["home", "scenarios", "results", "settings", "system"].map(name => [name, $(`screen-${name}`)]));
+const pages = Object.fromEntries(["home", "results", "settings", "system"].map(name => [name, $(`screen-${name}`)]));
 const navigation = document.querySelectorAll("[data-screen]");
 const scenarioCards = document.querySelectorAll("[data-scenario]");
 const opts = new URLSearchParams(location.search);
@@ -29,6 +30,7 @@ const hudReadings = Object.fromEntries([
   "shots", "score", "tracking-time", "game-accuracy", "game-elapsed",
   "game-frame-ms", "game-cpu-ms",
 ].map(id => [id, $(id)]));
+const demo = createDemo(WebTrial, reducedMotion);
 let canvas = arena.querySelector("canvas");
 let renderer = null;
 let preview = null;
@@ -66,6 +68,7 @@ function showScreen(name, section) {
   if (name !== "game" && (!pages[name] || run)) return;
   const changed = screen !== name;
   screen = name;
+  demo.setActive(name === "home");
   training.hidden = name !== "game";
   for (const [page, node] of Object.entries(pages)) node.hidden = page !== name;
   for (const link of navigation) {
@@ -107,7 +110,7 @@ function leaveArena(name = returnScreen) {
   hitPulse?.cancel();
   $("system-frame-ms").textContent = milliseconds(frameIntervalMs);
   $("system-cpu-ms").textContent = milliseconds(frameCpuMs);
-  $("home-timing").textContent = milliseconds(frameIntervalMs);
+
   if (training.classList.contains("training-expanded")) expandArena(false);
   if (document.fullscreenElement === training) void document.exitFullscreen().catch(() => {});
   showScreen(name);
@@ -141,7 +144,6 @@ for (const tab of settingTabs) {
 }
 
 function showInput(label) {
-  $("home-input").textContent = label;
   statusReading("input", label, label === "Mouse unavailable" || label === "Adjusted mouse" ? "warning" : "ready");
   $("game-input").textContent = label;
 }
@@ -160,7 +162,7 @@ function recordStatus(state, message) {
     idle: "Idle", unavailable: "Unavailable", recording: "Recording", practice: "Unrecorded",
     complete: "Saved", storage_error: "Interrupted", error: "Error",
   }[state];
-  $("home-recording").textContent = summary;
+
   const health = state === "error" || state === "storage_error" ? "error" : state === "unavailable" ? "warning" : "ready";
   statusReading("recording", summary, health);
   $("game-recording").textContent = state === "recording" ? "On" : state === "storage_error" ? "Interrupted" : "Off";
@@ -410,10 +412,10 @@ async function refreshSaved(preferred = $("saved-sessions").value) {
     const row = document.createElement("tr");
     const cell = row.insertCell();
     cell.colSpan = 4;
-    cell.textContent = ids.length ? "Open Results to inspect your saved recordings." : "No saved results yet.";
+    cell.textContent = ids.length ? "Select a local recording to inspect it." : "No saved results yet.";
     rows.push(row);
   }
-  $("home-results").replaceChildren(...rows);
+  $("recent-results").replaceChildren(...rows);
   updateControls();
 }
 
@@ -446,7 +448,6 @@ function frame(stamp) {
     lastHz = intervalCount * 1000 / (stamp - firstFrame);
     $("cadence").textContent = `${lastHz.toFixed(1)} Hz`;
     $("cadence").title = "Achieved requestAnimationFrame cadence in this browser";
-    $("home-refresh").textContent = `${lastHz.toFixed(1)} Hz`;
     firstFrame = stamp;
     intervalCount = 0;
   }
@@ -769,20 +770,23 @@ async function inspectSession(source) {
   }
 }
 
-function showScenario() {
+function showScenario(selectedByUser = false) {
   const title = scenario.selectedOptions[0].textContent;
   $("scenario-heading").textContent = title;
   $("home-scenario").textContent = title;
+  $("home-scenario").classList.toggle("long", title.length > 11);
   for (const card of scenarioCards) {
     const selected = card.dataset.scenario === scenario.value;
-    card.classList.toggle("selected", selected);
     card.setAttribute("aria-pressed", selected);
     if (selected) {
-      $("home-scenario-description").textContent = card.querySelector("[data-scenario-description]").textContent;
-      $("home-diagram-label").textContent = card.dataset.diagramLabel;
+      $("home-scenario-description").textContent = card.dataset.description;
+      $("demo-radius").textContent = card.dataset.radius;
+      $("demo-property").textContent = card.dataset.property;
+      $("demo-value").textContent = card.dataset.value;
     }
   }
   $("home-art-use").setAttribute("href", `#motion-${scenario.value.split(".").at(-1)}`);
+  if (ready) demo.select(scenario.value, scenario.selectedIndex, selectedByUser);
   const tracks = scenario.value.startsWith("tracking.");
   $("flick-hud").hidden = tracks;
   $("tracking-hud").hidden = !tracks;
@@ -795,10 +799,10 @@ function showScenario() {
   preview = selected;
   try { preview.preview(renderer); } catch (error) { void graphicsLost(error.message); }
 }
-scenario.addEventListener("change", showScenario);
+scenario.addEventListener("change", () => showScenario(true));
 for (const card of scenarioCards) card.addEventListener("click", () => {
   scenario.value = card.dataset.scenario;
-  showScenario();
+  showScenario(true);
 });
 
 $("start-session").addEventListener("click", startSession);
@@ -892,9 +896,11 @@ void registerOffline().then(async (registration) => {
 try {
   await init();
   ready = true;
+  showScenario();
   $("sensitivity").dispatchEvent(new Event("input"));
   await initGraphics();
 } catch (error) {
+  $("demo-state").textContent = "Trainer could not load";
   renderStatus("none", "Trainer could not load", error.message);
   updateControls();
 }

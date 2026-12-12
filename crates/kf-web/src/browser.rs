@@ -29,6 +29,13 @@ impl WebTrial {
         renderer.draw(self.0.scene())
     }
 
+    pub fn demo_frame(&mut self, elapsed_ms: f64) -> Result<String, JsValue> {
+        self.0
+            .demo_frame(nanos(elapsed_ms))
+            .map(|frame| frame.to_string())
+            .map_err(error)
+    }
+
     pub fn open(
         &mut self,
         id: String,

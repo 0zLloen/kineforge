@@ -21,7 +21,7 @@ from dependency_notices import compiled_packages, notice_files, rust_library_not
 
 TARGET = "wasm32-unknown-unknown"
 MARKER = ".kineforge-build"
-SHELL_ASSETS = ("app.js", "results.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js", "odd.js")
+SHELL_ASSETS = ("app.js", "demo.js", "room.js", "results.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js", "odd.js")
 FONTS = ("barlow-medium.ttf", "barlow-semibold.ttf", "barlow-bold.ttf", "pt-mono.ttf")
 LICENCE_TEXTS = ("NOTICE", "LICENSE-MIT", "LICENSE-APACHE", "crates/kf-dirgain/LICENSE-MIT",
                  "ui/fonts/Barlow-OFL.txt", "ui/fonts/PT-Mono-OFL.txt")

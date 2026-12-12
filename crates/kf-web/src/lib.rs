@@ -22,6 +22,45 @@ mod tests {
     const ID: &str = "00000000-0000-4000-8000-000000000008";
 
     #[test]
+    fn live_demos_advance_without_recording() {
+        for id in [
+            "flick.static",
+            "flick.dynamic",
+            "flick.centre_out",
+            "flick.switching",
+            "flick.reflex",
+            "flick.precision",
+            "tracking.smooth",
+            "tracking.reactive",
+        ] {
+            let scenario = kf_sim::Scenario::from_id(id).unwrap();
+            let mut demo = Trial::with_scenario(scenario, false).unwrap();
+            let mut moved = false;
+            let mut max_targets = 0;
+            for step in 0..=360 {
+                let interval = if scenario.tracks() {
+                    1_000_000_000 / 30
+                } else {
+                    20_000_000
+                };
+                let frame = demo.demo_frame(Nanos(step * interval)).unwrap();
+                moved |= frame["aim"] != serde_json::json!([0.0, 0.0]);
+                let targets = frame["targets"].as_array().unwrap();
+                max_targets = max_targets.max(targets.len());
+                for target in targets {
+                    assert!(target[2].as_f64().unwrap() > 0.0);
+                }
+            }
+            assert!(moved, "{id}");
+            assert_eq!(max_targets, if id == "flick.switching" { 4 } else { 1 });
+            if !scenario.tracks() {
+                assert!(demo.score()["hits"].as_u64().unwrap() > 0, "{id}");
+            }
+            assert!(demo.cut(true).is_empty());
+        }
+    }
+
+    #[test]
     fn pointer_practice_applies_ordered_input_without_recording() {
         let mut trial = Trial::pointer_practice().unwrap();
         let [x, y, z] = trial.scene().targets[0].center_m;

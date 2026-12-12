@@ -583,6 +583,36 @@ impl Trial {
             .map_err(|err| err.to_string())
     }
 
+    /// Advance the same scripted input as a recorded trial, but expose a
+    /// stationary observer's view so the movement of the aim is visible.
+    pub(crate) fn demo_frame(&mut self, now: Nanos) -> Result<Value, String> {
+        if self.recorder.is_some() {
+            return Err("cannot preview a recording".into());
+        }
+        self.advance(now)?;
+        self.store_frame(None)?;
+        let hits = self.sim.current_attempt().map_or(0, |a| a.hits);
+        let scene = self.scene();
+        let targets: Vec<_> = scene
+            .targets
+            .iter()
+            .map(|target| {
+                let [x, y, z] = target.center_m;
+                let horizontal = libm::hypot(x, z);
+                [
+                    libm::atan2(x, -z),
+                    libm::atan2(y, horizontal),
+                    libm::asin(target.radius_m / libm::hypot(horizontal, y)),
+                ]
+            })
+            .collect();
+        Ok(json!({
+            "aim": [scene.yaw.0, scene.pitch.0],
+            "targets": targets,
+            "hits": hits,
+        }))
+    }
+
     pub(crate) fn score(&self) -> Value {
         let attempt = self
             .sim

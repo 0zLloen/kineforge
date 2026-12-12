@@ -30,8 +30,15 @@ The default build supports WebGPU and WebGL2. Use `--backend webgpu` or
 `--backend webgl2` with a separate `--output` directory to compare their transfer
 sizes in `build-info.json`.
 
-Run a **scripted trial** to exercise recording and exact replay. **Practice with
-mouse** requires explicit Pointer Lock and keeps practice off the recording
+Select a scenario on **Train** for a 12-second computer demonstration. The
+browser runs a separate scripted Wasm trial without opening a recording or
+requesting pointer lock. A fixed observer view enlarges the targets and shows
+the computer's aim at up to 30 FPS. Flick examples run at 0.6× speed and
+tracking examples at normal speed. Pause, seek, restart or switch to **Diagram**.
+With reduced motion enabled, select a scenario or press Resume to start.
+
+Run a **scripted trial** in **System** to exercise recording and exact replay.
+**Play** starts a fresh mouse trial, requires explicit Pointer Lock and keeps practice off the recording
 path. The app reports an adjusted lock and offers an explicit fallback when
 unadjusted movement is refused.
 
