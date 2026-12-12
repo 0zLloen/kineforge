@@ -250,7 +250,8 @@ JSON provides declared provenance, so the report is ineligible for fitted
 firmware export. Feature-report and QMK framing match upstream C vectors.
 The direct Linux and WebHID transports verify volatile writes in mock tests.
 Frozen eligible real logs, the E8 dual-source comparison, and a consented
-device round trip remain open. [Calibration guide](CALIBRATION.md)
+device round trip remain open. A compatible wired ODD mouse is currently
+unavailable. [Calibration guide](CALIBRATION.md)
 
 ## M12 — Measurement tooling
 
@@ -263,7 +264,7 @@ Photodiode + microcontroller rig firmware and host tool; E5 latency and E6 pacin
 Synthetic checks cover the LED self-test logic, count patterns, and the
 distinction between host and present timing. The portable core builds for
 Cortex-M4. Board integration, physical loopback, and N11 baselines remain
-open. [Measurement tools](../tools/measurement/README.md)
+open. No optical rig is available. [Measurement tools](../tools/measurement/README.md)
 
 ## M13 — Packaging and release
 
@@ -274,11 +275,14 @@ cargo-dist release workflow; .app/.dmg (signed + notarised on macOS runners), MS
 **Status 2026-12-12. Unsigned 0.1.0 packaging and Pages deployment.** The
 project uses MIT OR Apache-2.0 for its own source. The local x86-64 Linux
 tarball, Debian package, AppImage, and SBOM matched across two packaging runs.
-Each Linux package validated and replayed a scripted session. The six-runner
-extraction rehearsal passed on both architectures for Linux, macOS, and
-Windows. The stronger rehearsal exercises package installation and scripted
-replay. Signing and a public native release remain open.
-[Release packaging](RELEASE_PACKAGING.md) · [Extraction rehearsal](https://github.com/0zLloen/kineforge/actions/runs/48946061129)
+All nine source jobs and all six unsigned installer jobs passed. The runners
+verified checksums and bit-identical scripted replay from every format,
+including Debian and MSI installations and macOS apps copied from DMGs. Both
+Linux architectures also passed a rendered benchmark on a virtual display.
+The run retains the six unsigned artifact sets with checksums and SBOMs.
+MSI and DMG byte reproducibility, signing, notarization, and public native
+publication remain open.
+[Release packaging](RELEASE_PACKAGING.md) · [Source checks](https://github.com/0zLloen/kineforge/actions/runs/48947771053) · [Unsigned installer rehearsal](https://github.com/0zLloen/kineforge/actions/runs/48947771068)
 
 ## F — Future extensions (each only when a concrete need exists)
 
