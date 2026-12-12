@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Exercise the metadata normalizer without the macOS image tools."""
 
+import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
 
-from package_dmg import HFS_TIME_OFFSET, canonicalize_hfs, canonicalize_udif
+from package_dmg import HFS_TIME_OFFSET, build_dmg, canonicalize_hfs, canonicalize_udif
 
 
 BLOCK_SIZE = 4096
@@ -59,6 +61,18 @@ class ReproducibleDmgTests(unittest.TestCase):
         struct.pack_into(">I", image, LEAF_START, 1)
         with self.assertRaisesRegex(ValueError, "leaf link"):
             canonicalize_hfs(image, 0)
+        image = hfs_fixture(20)
+        image.extend(bytes(BLOCK_SIZE))
+        with self.assertRaisesRegex(ValueError, "invalid HFS\\+ geometry"):
+            canonicalize_hfs(image, 0)
+
+    def test_partial_allocation_block_at_the_end_of_the_volume(self):
+        first, second = hfs_fixture(17), hfs_fixture(20)
+        for image in (first, second):
+            image[-1024:] = bytes(1536) + image[-1024:]
+            canonicalize_hfs(image, 42)
+            self.assertEqual(image[1024:1536], image[-1024:-512])
+        self.assertEqual(first, second)
 
     def test_udif_normalizes_only_the_segment_id(self):
         footer = bytearray(512)
@@ -72,6 +86,22 @@ class ReproducibleDmgTests(unittest.TestCase):
             canonicalize_udif(path)
             footer[64:80] = bytes(16)
             self.assertEqual(path.read_bytes(), PAYLOAD + footer)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires the macOS image tools")
+    def test_native_image_rebuild(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            images = []
+            for name in ("first", "second"):
+                scratch = Path(temporary) / name
+                stage = scratch / "stage"
+                stage.mkdir(parents=True)
+                payload = stage / "payload"
+                payload.write_bytes(PAYLOAD * 65536)
+                payload.chmod(0o755)
+                artifact = scratch / "KineForge.dmg"
+                build_dmg(stage, scratch, artifact, 0, os.environ)
+                images.append(artifact.read_bytes())
+            self.assertEqual(images[0], images[1])
 
 
 if __name__ == "__main__":

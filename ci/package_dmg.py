@@ -22,9 +22,13 @@ def canonicalize_hfs(volume, epoch):
     primary = 1024
     attributes = struct.unpack_from(">I", volume, primary + 4)[0]
     block_size, block_count = struct.unpack_from(">II", volume, primary + 40)
-    if (attributes & 0x2100 != 0x0100 or block_size < 512
-            or block_size & (block_size - 1) or block_size * block_count != len(volume)):
-        raise ValueError("expected a clean, unjournaled HFS+ volume")
+    if attributes & 0x2900 != 0x0100:
+        raise ValueError(f"expected a clean, unjournaled HFS+ volume (attributes 0x{attributes:08x})")
+    # TN1150 allows trailing sectors that don't fill an allocation block. The
+    # alternate volume header is measured from the end of the image regardless.
+    if (block_size < 512 or block_size & (block_size - 1) or not block_count or len(volume) % 512
+            or not 0 <= len(volume) - block_size * block_count < block_size):
+        raise ValueError(f"invalid HFS+ geometry: {len(volume)} bytes, {block_count} blocks of {block_size} bytes")
     alternate = len(volume) - 1024
     if volume[primary:primary + 512] != volume[alternate:alternate + 512]:
         raise ValueError("HFS+ volume header copies differ")
