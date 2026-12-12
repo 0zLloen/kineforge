@@ -1,0 +1,18 @@
+{
+  "colors": {
+    "black": "#0a1018",
+    "base": "#0d1620",
+    "plate": "#111e2a",
+    "line": "#345064",
+    "faint": "#213341",
+    "text": "#e8f4fc",
+    "soft": "#b0c6d6",
+    "muted": "#95afc2",
+    "ice": "#a0e8ff",
+    "warning": "#ffd187",
+    "error": "#ffafad",
+    "chart-grid": "#345064",
+    "chart-zero": "#7895a8"
+  },
+  "spacing": [4, 8, 12, 16, 24, 32]
+}

@@ -1,9 +1,12 @@
 mod latency_patch;
 mod live;
 mod practice;
+mod results;
+mod results_ui;
 mod session;
 mod synthetic;
 mod timing;
+mod ui;
 mod window;
 
 use std::ffi::OsString;

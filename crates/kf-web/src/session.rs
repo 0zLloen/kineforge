@@ -588,11 +588,21 @@ impl Trial {
             .sim
             .current_attempt()
             .or_else(|| self.sim.attempts().last());
+        let duration_ns = attempt.map(|attempt| {
+            if attempt.outcome.is_some() {
+                return attempt.duration_ns;
+            }
+            let tick_ns = 1_000_000_000 / u64::from(self.sim.config().sim_hz);
+            let ticks = self.sim.next_tick().saturating_sub(attempt.start_tick);
+            i64::try_from(ticks.saturating_mul(tick_ns)).unwrap_or(i64::MAX)
+        });
         json!({
             "shots": attempt.map_or(0, |a| a.shots),
             "hits": attempt.map_or(0, |a| a.hits),
             "score": attempt.and_then(|a| a.score()),
             "time_on_target": attempt.and_then(|a| a.time_on_target()),
+            "mean_ang_err_rad": attempt.and_then(|a| a.mean_ang_err_rad()),
+            "duration_ns": duration_ns,
         })
     }
 }

@@ -130,6 +130,10 @@ impl WebRenderer {
         self.lost.load(Ordering::Relaxed)
     }
 
+    pub fn set_accent_crosshair(&mut self, accent: bool) {
+        self.renderer.set_accent_crosshair(accent);
+    }
+
     /// Changes the backing resolution. The canvas width and height report the
     /// clamped physical size used for rendering and telemetry.
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -290,7 +294,7 @@ async fn e11(device: &Device, queue: &Queue, dpr: f64, poll: bool) -> Result<Str
                 hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
             }
             for (x, &[r, g, b, _]) in row.as_chunks::<4>().0.iter().enumerate() {
-                if g > 100 && g > r && g > b {
+                if b > 100 && b > g && g > r.saturating_add(40) {
                     target_pixels.push(x, y);
                 }
                 if r > 200 && g > 200 && b > 200 {

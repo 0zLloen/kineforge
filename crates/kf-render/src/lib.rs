@@ -27,6 +27,7 @@ pub fn crosshair_offset_px(size: [u32; 2]) -> [f32; 2] {
 
 pub struct Renderer {
     size: [u32; 2],
+    accent_crosshair: bool,
     depth: wgpu::TextureView,
     view: wgpu::Buffer,
     bindings: wgpu::BindGroup,
@@ -118,6 +119,7 @@ impl Renderer {
         };
         Self {
             size,
+            accent_crosshair: false,
             depth: depth_view(device, size),
             view,
             bindings,
@@ -136,6 +138,11 @@ impl Renderer {
             ),
             crosshair: pipeline("fullscreen", "crosshair", &[], false),
         }
+    }
+
+    /// Changes the crosshair's foreground color while preserving its pixel coverage.
+    pub fn set_accent_crosshair(&mut self, accent: bool) {
+        self.accent_crosshair = accent;
     }
 
     /// Resizes the depth buffer to match the render target. Size must be nonzero.
@@ -164,7 +171,9 @@ impl Renderer {
         let up = right.cross(forward);
         let tan_y = (scene.vertical_fov.0 * 0.5).tan() as f32;
         let view = ViewUniform {
-            right: right.extend(0.0).to_array(),
+            right: right
+                .extend(f32::from(u8::from(self.accent_crosshair)))
+                .to_array(),
             up: up.extend(0.0).to_array(),
             forward: forward.extend(0.0).to_array(),
             projection: [width, height, tan_y * width / height, tan_y],

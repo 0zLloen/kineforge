@@ -49,16 +49,23 @@ pub fn backend(device: u16) -> io::Result<Box<dyn Capture>> {
     }
 }
 
-fn data_root() -> io::Result<PathBuf> {
-    let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+pub(crate) fn data_root() -> io::Result<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    #[cfg(target_os = "windows")]
+    let data = data.or_else(|| {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    });
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    xdg.filter(|path| path.is_absolute())
-        .or_else(|| {
-            home.filter(|path| path.is_absolute())
-                .map(|path| path.join(".local/share"))
-        })
-        .map(|path| path.join("kineforge"))
-        .ok_or_else(|| io::Error::other("No local user data directory is available."))
+    data.or_else(|| {
+        home.filter(|path| path.is_absolute())
+            .map(|path| path.join(".local/share"))
+    })
+    .map(|path| path.join("kineforge"))
+    .ok_or_else(|| io::Error::other("No local user data directory is available."))
 }
 
 struct CaptureGuard(Option<Box<dyn StopHandle>>);

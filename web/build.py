@@ -21,8 +21,10 @@ from dependency_notices import compiled_packages, notice_files, rust_library_not
 
 TARGET = "wasm32-unknown-unknown"
 MARKER = ".kineforge-build"
-SHELL_ASSETS = ("app.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js", "odd.js")
-LICENCE_TEXTS = ("NOTICE", "LICENSE-MIT", "LICENSE-APACHE", "crates/kf-dirgain/LICENSE-MIT")
+SHELL_ASSETS = ("app.js", "results.js", "styles.css", "storage.js", "storage-worker.js", "offline.js", "pointer.js", "odd.js")
+FONTS = ("barlow-medium.ttf", "barlow-semibold.ttf", "barlow-bold.ttf", "pt-mono.ttf")
+LICENCE_TEXTS = ("NOTICE", "LICENSE-MIT", "LICENSE-APACHE", "crates/kf-dirgain/LICENSE-MIT",
+                 "ui/fonts/Barlow-OFL.txt", "ui/fonts/PT-Mono-OFL.txt")
 # The crates.io package omits the upstream workspace's license files.
 PROFILING_NOTICE = (
     "Copyright (c) 2020 Philip Degarmo and other contributors\n"
@@ -128,12 +130,19 @@ def prepare(build, args):
         optimized.replace(wasm)
     for name in SHELL_ASSETS:
         shutil.copyfile(WEB / name, assets / name)
+    tokens = json.loads((ROOT / "ui" / "signal-bench.json").read_text(encoding="utf-8"))
+    declarations = [f"  --{name}: {color};" for name, color in tokens["colors"].items()]
+    declarations += [f"  --space-{index}: {space}px;" for index, space in enumerate(tokens["spacing"], 1)]
+    (assets / "signal-tokens.css").write_text(":root {\n" + "\n".join(declarations) + "\n}\n", encoding="utf-8")
+    (assets / "fonts").mkdir()
+    for name in FONTS:
+        shutil.copyfile(ROOT / "ui" / "fonts" / name, assets / "fonts" / name)
     write_notices(assets / "licenses.txt", packages)
 
     version = artifact_hash(assets)
     assets = assets.rename(assets.with_name(version))
     index = (WEB / "index.html").read_text()
-    for name in (*SHELL_ASSETS, "licenses.txt"):
+    for name in (*SHELL_ASSETS, "signal-tokens.css", "licenses.txt"):
         index = index.replace(f'"./{name}"', f'"./assets/{version}/{name}"')
     (build / "index.html").write_text(index)
     shutil.copyfile(WEB / "_headers", build / "_headers")

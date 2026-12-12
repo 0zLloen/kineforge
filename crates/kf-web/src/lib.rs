@@ -110,6 +110,13 @@ mod tests {
         let archive = bundle::pack(&log).unwrap();
         let read = bundle::inspect(&archive).unwrap();
         assert_eq!(read["id"], ID);
+        assert_eq!(read["scenario"], kf_sim::flick::SCENARIO_ID);
+        assert_eq!(read["source"]["input_level"], "synthetic");
+        let expected = kf_analytics::analyze_static_flick(log.as_slice()).unwrap();
+        assert_eq!(
+            read["static_flick"]["shots"],
+            serde_json::to_value(expected.shots).unwrap()
+        );
         assert_eq!(read["end"]["interruptions"], 1);
         assert_eq!(read["replay"]["identical"], true);
     }

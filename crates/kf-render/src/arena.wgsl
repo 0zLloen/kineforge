@@ -19,14 +19,14 @@ fn view_ray(pixel: vec2f) -> vec3f {
 @fragment fn arena(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let eye_ray = view_ray(pixel.xy);
     let ray = view.right.xyz * eye_ray.x + view.up.xyz * eye_ray.y + view.forward.xyz * eye_ray.z;
-    let horizon = vec3f(0.045, 0.074, 0.092);
-    let sky = mix(horizon, vec3f(0.015, 0.025, 0.039), smoothstep(0.0, 0.68, ray.y));
+    let horizon = vec3f(0.020, 0.039, 0.066);
+    let sky = mix(horizon, vec3f(0.005, 0.011, 0.022), smoothstep(0.0, 0.68, ray.y));
     let dist = -4.0 / min(ray.y, -0.0001);
     let floor_pos = ray.xz * dist / 2.0;
     let grid_dist = abs(fract(floor_pos + 0.5) - 0.5);
     let grid_width = clamp(fwidth(floor_pos) * 0.7, vec2f(0.005), vec2f(0.2));
     let grid = 1.0 - smoothstep(vec2f(0), grid_width, grid_dist);
-    let floor = vec3f(0.024, 0.043, 0.058) + vec3f(0.027, 0.038, 0.047) * max(grid.x, grid.y);
+    let floor = vec3f(0.011, 0.023, 0.039) + vec3f(0.020, 0.035, 0.049) * max(grid.x, grid.y);
     let fog = 1.0 - smoothstep(8.0, 60.0, dist);
     return vec4f(mix(sky, floor, fog), 1);
 }
@@ -79,8 +79,8 @@ struct SphereFragment {
     let point = ray * max(near, 0.0);
     let normal = normalize(ray * select(far, near, near > 0.0) - center);
     let light = dot(normal, normalize(vec3f(-0.4, 0.7, -0.8)));
-    let mint = vec3f(0.16, 0.87, 0.58) * (0.50 + 0.50 * max(light, 0.0));
-    return SphereFragment(vec4f(mint, 1), 1.0 - 0.001 / max(point.z, 0.001));
+    let signal = vec3f(0.23, 0.72, 0.92) * (0.55 + 0.45 * max(light, 0.0));
+    return SphereFragment(vec4f(signal, 1), 1.0 - 0.001 / max(point.z, 0.001));
 }
 
 @fragment fn crosshair(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
@@ -91,6 +91,7 @@ struct SphereFragment {
     if axis > 1.0 || arm < 4.0 || arm > 9.0 {
         discard;
     }
-    let color = select(vec3f(0.026, 0.046, 0.062), vec3f(0.90, 0.96, 1.0), axis < 0.5 && arm > 4.0 && arm < 9.0);
+    let ink = select(vec3f(0.90, 0.96, 1.0), vec3f(0.39, 0.81, 1.0), view.right.w > 0.5);
+    let color = select(vec3f(0.026, 0.046, 0.062), ink, axis < 0.5 && arm > 4.0 && arm < 9.0);
     return vec4f(color, 1.0);
 }

@@ -4,15 +4,17 @@
 use crate::latency_patch::OpticalPatch;
 use crate::live::{self, Live};
 use crate::practice::Practice;
+use crate::results::Results;
+use crate::results_ui::{self, ResultsAction};
 use crate::session::Settings;
 use crate::timing::{FrameAllocations, FrameSample, Measurement};
-use egui::{Align2, Color32, RichText};
+use crate::ui::{AppUi, Hud, HudAction, ResultsPlacement, hud, style};
 use kf_core::records::control_reason;
 use kf_core::{FrameTiming, Radians, SceneTarget, SceneView};
 use kf_sim::experiment::ExperimentLink;
 use kf_sim::flick::FlickGen;
 use kf_sim::training::Family;
-use kf_sim::{FlickConfig, Scenario, TrialState};
+use kf_sim::{Scenario, Sim, TrialState};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -29,14 +31,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
-const BG: Color32 = Color32::from_rgb(15, 25, 34);
-const PANEL: Color32 = Color32::from_rgb(22, 36, 47);
-const BORDER: Color32 = Color32::from_rgb(55, 75, 87);
-const INK: Color32 = Color32::from_rgb(231, 242, 245);
-const MUTED: Color32 = Color32::from_rgb(155, 181, 190);
-const MINT: Color32 = Color32::from_rgb(140, 230, 191);
-const ATTENTION: Color32 = Color32::from_rgb(255, 190, 141);
 const STATS_REFRESH: Duration = Duration::from_millis(250);
+const HIT_ACCENT: Duration = Duration::from_millis(145);
 const REALTIME_RENDER_PRIORITY: u32 = 1;
 const REALTIME_RENDER_CPU_LIMIT_US: u64 = 100_000;
 
@@ -81,6 +77,13 @@ pub fn run(
         }
         None => Some("Practice is unrecorded.".into()),
     };
+    let mut results = Results::default();
+    let data_root = measurement.is_none().then(live::data_root).transpose();
+    let storage_error = data_root.as_ref().err().map(ToString::to_string);
+    let data_root = data_root.ok().flatten();
+    if let Some(root) = &data_root {
+        results.refresh(root.clone());
+    }
     let mut app = Trainer {
         device,
         capture_help,
@@ -91,14 +94,20 @@ pub fn run(
         preview: preview_target(settings),
         fixed_scenario,
         experiment,
-        notice: None,
+        notice: storage_error.map(|error| (error, true)),
+        ui: AppUi::default(),
+        results,
+        data_root,
+        accent_crosshair: false,
+        previous_hits: 0,
+        hit_accent_until: None,
         last_cpu_ms: None,
         last_frame_at: None,
         last_cpu_at: None,
         last_present_end: None,
         last_interval_ms: None,
         next_stats_refresh: Instant::now(),
-        hud_status: None,
+        hud_snapshot: None,
         pending_timing: None,
         rendered_state: None,
         measurement,
@@ -139,13 +148,19 @@ struct Trainer {
     experiment: Option<ExperimentLink>,
     preview: [SceneTarget; 1],
     notice: Option<(String, bool)>,
+    ui: AppUi,
+    results: Results,
+    data_root: Option<PathBuf>,
+    accent_crosshair: bool,
+    previous_hits: u64,
+    hit_accent_until: Option<Instant>,
     last_cpu_ms: Option<f64>,
     last_frame_at: Option<Instant>,
     last_cpu_at: Option<Instant>,
     last_present_end: Option<Instant>,
     last_interval_ms: Option<f64>,
     next_stats_refresh: Instant,
-    hud_status: Option<(&'static str, u64, u64, Option<f64>)>,
+    hud_snapshot: Option<HudSnapshot>,
     pending_timing: Option<FrameTiming>,
     rendered_state: Option<([u32; 2], f64, PresentMode)>,
     measurement: Option<Measurement>,
@@ -153,6 +168,20 @@ struct Trainer {
     latency_patch: bool,
     fatal: Option<io::Error>,
     occluded: bool,
+}
+
+struct HudSnapshot {
+    status: &'static str,
+    hits: u64,
+    shots: u64,
+    time_on_target: Option<f64>,
+    elapsed_s: Option<f64>,
+}
+
+fn elapsed_attempt_ns(sim: &Sim, start_tick: u64) -> i64 {
+    let tick_period_ns = 1_000_000_000 / u64::from(sim.config().sim_hz);
+    let elapsed = sim.next_tick().saturating_sub(start_tick);
+    i64::try_from(elapsed.saturating_mul(tick_period_ns)).unwrap_or(i64::MAX)
 }
 
 impl ApplicationHandler for Trainer {
@@ -441,18 +470,22 @@ impl Trainer {
         }
         let practicing = self.practice.is_some();
         let captured = self.live.is_some() || practicing;
-        let attempt = self
+        let sim = self
             .live
             .as_ref()
-            .and_then(|live| live.run.sim.current_attempt())
-            .or_else(|| {
-                self.practice
-                    .as_ref()
-                    .and_then(|p| p.run.sim.current_attempt())
-            });
-        let hits = attempt.map_or(0, |a| a.hits);
-        let shots = attempt.map_or(0, |a| a.shots);
-        let time_on_target = attempt.and_then(|a| a.time_on_target());
+            .map(|live| &live.run.sim)
+            .or_else(|| self.practice.as_ref().map(|practice| &practice.run.sim));
+        let attempt = sim.and_then(Sim::current_attempt);
+        let hits = attempt.map_or(0, |attempt| attempt.hits);
+        if hits > self.previous_hits {
+            self.hit_accent_until = Some(window_start + HIT_ACCENT);
+        } else if !captured || hits < self.previous_hits {
+            self.hit_accent_until = None;
+        }
+        self.previous_hits = hits;
+        gfx.renderer.set_accent_crosshair(
+            self.accent_crosshair ^ self.hit_accent_until.is_some_and(|end| window_start < end),
+        );
         let status_text = match self.live.as_ref() {
             Some(_) if self.benchmark.is_some() => "Synthetic benchmark",
             Some(live) if live.run.sim.trial_state() == TrialState::Idle => {
@@ -467,50 +500,117 @@ impl Trainer {
             practice: false,
             toggle_fullscreen: false,
             mode: gfx.mode,
+            accent_crosshair: self.accent_crosshair,
+            run_scripted: false,
         };
+        let mut results_action = ResultsAction::None;
         let hud_start = Instant::now();
         let metrics_due = window_start >= self.next_stats_refresh;
-        if metrics_due || self.hud_status.is_none_or(|shown| shown.0 != status_text) {
-            self.hud_status = Some((status_text, hits, shots, time_on_target));
+        if metrics_due
+            || self
+                .hud_snapshot
+                .as_ref()
+                .is_none_or(|shown| shown.status != status_text)
+        {
+            let elapsed_s = sim
+                .zip(attempt)
+                .map(|(sim, attempt)| elapsed_attempt_ns(sim, attempt.start_tick) as f64 / 1e9);
+            self.hud_snapshot = Some(HudSnapshot {
+                status: status_text,
+                hits,
+                shots: attempt.map_or(0, |attempt| attempt.shots),
+                time_on_target: attempt.and_then(|attempt| attempt.time_on_target()),
+                elapsed_s,
+            });
             self.next_stats_refresh = window_start + STATS_REFRESH;
             gfx.hud_dirty = true;
         }
-        let (_, hits, shots, time_on_target) = self.hud_status.expect("HUD status initialized");
+        if !captured && self.measurement.is_none() && self.results.poll() {
+            gfx.hud_dirty = true;
+        }
+        let snapshot = self.hud_snapshot.as_ref().expect("HUD status initialized");
         let refresh_hud = gfx.hud_dirty || gfx.hud_repaint_at.is_some_and(|at| at <= hud_start);
         let old_scenario = self.settings.scenario;
         let output = refresh_hud.then(|| {
             allocations.hud(|| {
                 let raw = gfx.egui_state.take_egui_input(&gfx.window);
                 gfx.egui.run_ui(raw, |ui| {
-                    let response = hud(
-                        ui.ctx(),
+                    let input_source = if self.benchmark.is_some() {
+                        "Scripted"
+                    } else if practicing {
+                        "Mouse"
+                    } else if captured || self.capture_help.is_none() {
+                        "X11"
+                    } else {
+                        "Mouse available"
+                    };
+                    let recording_state = if self.benchmark.is_some()
+                        || self
+                            .live
+                            .as_ref()
+                            .is_some_and(|live| live.run.sim.trial_state() != TrialState::Idle)
+                    {
+                        "On"
+                    } else if practicing {
+                        "Unrecorded"
+                    } else {
+                        "Idle"
+                    };
+                    let storage_state = if self.benchmark.is_some() {
+                        "Benchmark directory"
+                    } else if self.data_root.is_none() {
+                        "Unavailable"
+                    } else if self.results.busy() {
+                        "Working"
+                    } else {
+                        "Local"
+                    };
+                    action = hud(
+                        ui,
                         Hud {
                             status: status_text,
                             captured,
                             practicing,
                             allow_practice: self.measurement.is_none() && self.experiment.is_none(),
-                            hits,
-                            shots,
-                            time_on_target,
+                            hits: snapshot.hits,
+                            shots: snapshot.shots,
+                            time_on_target: snapshot.time_on_target,
+                            elapsed_s: snapshot.elapsed_s,
                             fixed_scenario: self.fixed_scenario || self.measurement.is_some(),
                             fixed_settings: self.experiment.is_some(),
                             cpu_ms: self.last_cpu_ms,
                             interval_ms: self.last_interval_ms,
                             present_modes: &gfx.modes,
                             mode: gfx.mode,
+                            effective_mode: gfx.config.present_mode,
                             fullscreen: (!captured && self.measurement.is_none())
                                 .then(|| gfx.window.fullscreen().is_some()),
                             settings: &mut self.settings,
                             capture_help: self.capture_help.as_deref(),
                             notice: self.notice.as_ref(),
+                            display_hz: (!captured)
+                                .then(|| gfx.window.current_monitor())
+                                .flatten()
+                                .and_then(|monitor| monitor.refresh_rate_millihertz())
+                                .map(|mhz| f64::from(mhz) / 1000.0),
+                            backend: &gfx.backend_name,
+                            surface_size: gfx.size(),
+                            scale_factor: gfx.window.scale_factor(),
+                            desired_frame_latency: gfx.config.desired_maximum_frame_latency,
+                            input_source,
+                            recording_state,
+                            storage_state,
+                            accent_crosshair: self.accent_crosshair,
+                            preview_only: self.measurement.is_some() && self.benchmark.is_none(),
+                        },
+                        &mut self.ui,
+                        |ui, placement| {
+                            results_action = match placement {
+                                ResultsPlacement::Home => results_ui::home(ui, &self.results),
+                                ResultsPlacement::Screen => results_ui::show(ui, &mut self.results),
+                            };
                         },
                     );
-                    action.start |= response.start;
-                    action.practice |= response.practice;
-                    action.toggle_fullscreen |= response.toggle_fullscreen;
-                    if response.mode != gfx.mode {
-                        action.mode = response.mode;
-                    }
                 })
             })
         });
@@ -651,6 +751,7 @@ impl Trainer {
                 return Ok(());
             }
         }
+        self.accent_crosshair = action.accent_crosshair;
         if gfx.mode != action.mode && self.benchmark.as_ref().is_none_or(|b| !b.realtime_render) {
             gfx.set_mode(action.mode);
         }
@@ -668,8 +769,39 @@ impl Trainer {
             self.start();
         } else if action.practice {
             self.start_practice(events);
+        } else if action.run_scripted
+            && let Some(root) = &self.data_root
+            && self.results.run_scripted(root.clone(), self.settings)
+        {
+            self.ui.open_results();
+            gfx.hud_dirty = true;
+        } else {
+            self.handle_results_action(results_action);
         }
         Ok(())
+    }
+
+    fn handle_results_action(&mut self, action: ResultsAction) {
+        match action {
+            ResultsAction::None => return,
+            ResultsAction::Back => self.ui.open_home(),
+            ResultsAction::Refresh => {
+                if let Some(root) = &self.data_root {
+                    self.results.refresh(root.clone());
+                }
+            }
+            ResultsAction::Load(path) => {
+                if self.results.open(path) {
+                    self.ui.open_results();
+                }
+            }
+            ResultsAction::Export(path) => {
+                self.results.export(path);
+            }
+        }
+        if let Some(gfx) = &mut self.gfx {
+            gfx.hud_dirty = true;
+        }
     }
 
     fn start_practice(&mut self, events: &ActiveEventLoop) {
@@ -706,10 +838,24 @@ impl Trainer {
         if let Some(gfx) = &mut self.gfx {
             gfx.restore_pointer();
         }
+        let sim = &practice.run.sim;
+        let attempt = sim.current_attempt().or_else(|| sim.attempts().last());
+        let elapsed_ns = attempt.map_or(0, |attempt| {
+            if attempt.outcome.is_some() {
+                attempt.duration_ns
+            } else {
+                elapsed_attempt_ns(sim, attempt.start_tick)
+            }
+        });
+        if !self.latency_patch {
+            self.results
+                .show_practice(self.settings.scenario, attempt, elapsed_ns);
+            self.ui.open_results();
+        }
         self.notice = Some(match error {
             Some(error) => (error, true),
             None => {
-                let score = practice.run.sim.attempts().last().and_then(|a| a.score());
+                let score = attempt.and_then(|attempt| attempt.score());
                 (
                     score.map_or_else(
                         || "Practice ended".into(),
@@ -801,6 +947,10 @@ impl Trainer {
                 }
                 if let Some(path) = path {
                     println!("{}", path.display());
+                    if self.benchmark.is_none() && !self.latency_patch {
+                        self.results.open(path);
+                        self.ui.open_results();
+                    }
                 }
                 let info = match (detail, saved, score) {
                     (Some(detail), _, _) => detail.into(),
@@ -824,6 +974,7 @@ struct Graphics {
     instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
     adapter: wgpu::Adapter,
+    backend_name: String,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -931,11 +1082,13 @@ impl Graphics {
             window.theme(),
             Some(device.limits().max_texture_dimension_2d as usize),
         );
+        let backend_name = format!("{:?}", adapter.get_info().backend);
         Ok(Self {
             window,
             instance,
             surface,
             adapter,
+            backend_name,
             device,
             queue,
             config,
@@ -1185,247 +1338,4 @@ fn mode_name(mode: PresentMode) -> &'static str {
         PresentMode::AutoVsync => "auto_vsync",
         PresentMode::FifoRelaxed => "fifo_relaxed",
     }
-}
-
-fn mode_label(mode: PresentMode) -> &'static str {
-    match mode {
-        PresentMode::Fifo => "FIFO · VSync",
-        PresentMode::Mailbox => "Mailbox",
-        PresentMode::AutoNoVsync => "Auto no VSync",
-        _ => mode_name(mode),
-    }
-}
-
-fn style(ctx: &egui::Context) {
-    let mut style = egui::Style::default();
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG;
-    visuals.window_fill = BG;
-    visuals.override_text_color = Some(INK);
-    visuals.selection.bg_fill = Color32::from_rgb(35, 83, 73);
-    visuals.selection.stroke.color = MINT;
-    visuals.widgets.inactive.bg_fill = PANEL;
-    visuals.widgets.inactive.weak_bg_fill = PANEL;
-    visuals.widgets.inactive.bg_stroke.color = BORDER;
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(39, 61, 73);
-    visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
-    visuals.widgets.active.bg_fill = visuals.selection.bg_fill;
-    style.visuals = visuals;
-    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-    style.spacing.interact_size.y = 26.0;
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.set_style_of(egui::Theme::Dark, style);
-}
-
-struct Hud<'a> {
-    status: &'a str,
-    captured: bool,
-    practicing: bool,
-    allow_practice: bool,
-    hits: u64,
-    shots: u64,
-    time_on_target: Option<f64>,
-    fixed_scenario: bool,
-    fixed_settings: bool,
-    cpu_ms: Option<f64>,
-    interval_ms: Option<f64>,
-    present_modes: &'a [PresentMode],
-    mode: PresentMode,
-    fullscreen: Option<bool>,
-    settings: &'a mut Settings,
-    capture_help: Option<&'a str>,
-    notice: Option<&'a (String, bool)>,
-}
-
-struct HudAction {
-    start: bool,
-    practice: bool,
-    toggle_fullscreen: bool,
-    mode: PresentMode,
-}
-
-fn hud(ctx: &egui::Context, hud: Hud<'_>) -> HudAction {
-    let mut action = HudAction {
-        start: false,
-        practice: false,
-        toggle_fullscreen: false,
-        mode: hud.mode,
-    };
-    let format_ms = |ms: Option<f64>| ms.map_or_else(|| "—".to_owned(), |ms| format!("{ms:.2} ms"));
-    let timing = format!(
-        "CPU {}   Frame {}",
-        format_ms(hud.cpu_ms),
-        format_ms(hud.interval_ms)
-    );
-    // These labels have no interactions. Paint them without building widget layouts.
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::unique("status HUD"),
-    ));
-    let rect = ctx.content_rect();
-    let left = rect.left() + 22.0;
-    let top = rect.top() + 18.0;
-    painter.text(
-        egui::pos2(left, top),
-        Align2::LEFT_TOP,
-        hud.settings.scenario.label(),
-        egui::FontId::proportional(23.0),
-        INK,
-    );
-    painter.text(
-        egui::pos2(left, top + 32.0),
-        Align2::LEFT_TOP,
-        hud.status,
-        egui::FontId::proportional(14.0),
-        if hud.captured { MINT } else { MUTED },
-    );
-    painter.text(
-        rect.right_top() + egui::vec2(-22.0, 19.0),
-        Align2::RIGHT_TOP,
-        timing,
-        egui::FontId::monospace(14.0),
-        MUTED,
-    );
-    if hud.captured {
-        let stats = if hud.settings.scenario.tracks() {
-            hud.time_on_target.map_or_else(
-                || "Time on target —".into(),
-                |ratio| format!("Time on target {:.1}%", ratio * 100.0),
-            )
-        } else {
-            format!("{} / {} hits", hud.hits, hud.shots)
-        };
-        painter.text(
-            egui::pos2(left, top + 54.0),
-            Align2::LEFT_TOP,
-            stats,
-            egui::FontId::proportional(14.0),
-            INK,
-        );
-        painter.text(
-            egui::pos2(left, rect.bottom() - 18.0),
-            Align2::LEFT_BOTTOM,
-            if hud.practicing {
-                "Esc ends practice"
-            } else {
-                "Esc ends recording"
-            },
-            egui::FontId::proportional(14.0),
-            MUTED,
-        );
-        return action;
-    }
-    egui::Area::new(egui::Id::unique("trial settings"))
-        .anchor(Align2::LEFT_BOTTOM, egui::vec2(22.0, -22.0))
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(BG)
-                .stroke(egui::Stroke::new(1.0, BORDER))
-                .corner_radius(10)
-                .inner_margin(16)
-                .show(ui, |ui| {
-                    ui.set_width(276.0);
-                    egui::Grid::new("trial controls")
-                        .num_columns(2)
-                        .spacing([20.0, 8.0])
-                        .show(ui, |ui| {
-                            if !hud.fixed_scenario {
-                                ui.label("Scenario");
-                                egui::ComboBox::from_id_salt("scenario")
-                                    .selected_text(hud.settings.scenario.label())
-                                    .show_ui(ui, |ui| {
-                                        let current = hud.settings.scenario.id();
-                                        let presets = std::iter::once(Scenario::StaticFlick(
-                                            FlickConfig::default(),
-                                        ))
-                                        .chain(Family::ALL.into_iter().map(Family::preset));
-                                        for preset in presets {
-                                            if ui
-                                                .selectable_label(
-                                                    current == preset.id(),
-                                                    preset.label(),
-                                                )
-                                                .clicked()
-                                            {
-                                                hud.settings.scenario = preset;
-                                            }
-                                        }
-                                    });
-                                ui.end_row();
-                            }
-                            ui.label("Sensitivity");
-                            ui.add_enabled(
-                                !hud.fixed_settings,
-                                egui::DragValue::new(&mut hud.settings.sensitivity)
-                                    .range(0.1..=5.0)
-                                    .speed(0.01)
-                                    .fixed_decimals(2)
-                                    .suffix("×"),
-                            );
-                            ui.end_row();
-                            ui.label("Vertical FOV");
-                            ui.add_enabled(
-                                !hud.fixed_settings,
-                                egui::DragValue::new(&mut hud.settings.vertical_fov_deg)
-                                    .range(25.0..=115.0)
-                                    .speed(0.5)
-                                    .max_decimals(1)
-                                    .suffix("°"),
-                            );
-                            ui.end_row();
-                            ui.label("Present mode");
-                            egui::ComboBox::from_id_salt("present mode")
-                                .selected_text(mode_label(action.mode))
-                                .show_ui(ui, |ui| {
-                                    for mode in [
-                                        PresentMode::Fifo,
-                                        PresentMode::AutoNoVsync,
-                                        PresentMode::Mailbox,
-                                    ] {
-                                        if mode != PresentMode::Mailbox
-                                            || hud.present_modes.contains(&mode)
-                                        {
-                                            ui.selectable_value(
-                                                &mut action.mode,
-                                                mode,
-                                                mode_label(mode),
-                                            );
-                                        }
-                                    }
-                                });
-                            ui.end_row();
-                            if let Some(fullscreen) = hud.fullscreen {
-                                ui.label("Window");
-                                let label = if fullscreen {
-                                    "Exit fullscreen"
-                                } else {
-                                    "Enter fullscreen"
-                                };
-                                let button = egui::Button::new(label).shortcut_text("F11");
-                                action.toggle_fullscreen = ui.add(button).clicked();
-                                ui.end_row();
-                            }
-                        });
-                    ui.separator();
-                    if let Some(help) = hud.capture_help {
-                        ui.label(RichText::new(help).color(MUTED).size(12.0));
-                    } else {
-                        let button =
-                            egui::Button::new(RichText::new("Start recording").color(BG).strong())
-                                .fill(MINT);
-                        action.start = ui.add_sized([ui.available_width(), 31.0], button).clicked();
-                    }
-                    if hud.allow_practice {
-                        action.practice = ui.button("Practice with mouse").clicked();
-                    }
-                    if let Some((notice, error)) = hud.notice {
-                        ui.label(
-                            RichText::new(notice)
-                                .color(if *error { ATTENTION } else { MINT })
-                                .size(12.0),
-                        );
-                    }
-                });
-        });
-    action
 }

@@ -30,6 +30,32 @@ async function recordState(page, state) {
   );
 }
 
+async function openScreen(page, screen) {
+  const view = page.locator(`#screen-${screen}`);
+  if (!await view.isVisible()) await page.locator(`nav [data-screen="${screen}"]`).click();
+  await view.waitFor();
+}
+
+async function startScripted(page) {
+  await openScreen(page, 'system');
+  await page.locator('#start-session').click();
+  await page.locator('#training').waitFor();
+}
+
+async function stopRecording(page) {
+  await page.locator('#stop-session').click();
+  await recordState(page, 'complete');
+  await page.locator('#screen-results').waitFor();
+}
+
+async function selectScenario(page, id) {
+  await openScreen(page, 'scenarios');
+  const card = page.locator(`[data-scenario="${id}"]`);
+  await card.click();
+  assert.equal(await card.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#scenario').inputValue(), id);
+}
+
 async function recordingSize(page, minimum) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
@@ -199,13 +225,13 @@ async function smoke(profile, origin, scratch) {
         hashes[dpr] = hash;
       }
     }
-    await page.locator('#start-session').click();
+    await startScripted(page);
     await recordState(page, 'recording');
     // Let more shots finish than there are direction sectors so the report
     // exercises repeated observations as well as export and replay.
     await page.waitForFunction(() => Number(document.querySelector('#shots')?.textContent?.split('/')[1]) >= 10);
-    await page.locator('#stop-session').click();
-    await recordState(page, 'complete');
+    await stopRecording(page);
+    await page.locator('#flick-analysis').waitFor();
     await page.locator('#analyze-session').click();
     await page.locator('#flick-analysis').waitFor();
     const opfsHash = await readOpfsHash(page);
@@ -225,6 +251,7 @@ async function smoke(profile, origin, scratch) {
       return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
     }, id);
     assert.equal(persistedHash, opfsHash);
+    await openScreen(reader, 'results');
     await reader.locator('#import-session').setInputFiles(archive);
     await reader.waitForFunction(
       () => document.querySelector('#import-result')?.dataset.state === 'complete',
@@ -240,15 +267,18 @@ async function smoke(profile, origin, scratch) {
     assert.equal(derived.trajectory_status, 'verified_replay');
     assertJsonClose(derived.summary, exported.analytics);
     assert.match(await reader.locator('#import-result').textContent(), /bit-identical replay/);
-    assert.ok(await reader.getByText('Fitts throughput', { exact: true }).isVisible());
+    assert.ok(await reader.getByRole('heading', { name: 'Fitts throughput', exact: true }).isVisible());
     const fitts = exported.analytics.fitts_throughput;
     const formatted = `${fitts.bits_per_second.toFixed(2)} bits/s (${fitts.samples} shots)`;
-    assert.ok(await reader.getByText(formatted, { exact: true }).isVisible());
+    assert.ok(await reader.locator('#flick-metrics').getByText(formatted, { exact: true }).isVisible());
     await reader.setViewportSize({ width: 390, height: 844 });
+    for (const id of ['bias-chart', 'endpoint-chart', 'fitts-chart']) {
+      assert.ok(await reader.locator(`#${id}`).getByRole('img').isVisible());
+    }
     const bias = reader.locator('#directional-bias');
-    await bias.locator('summary').click();
     assert.equal(await bias.locator('tbody tr:visible').count(), 8);
     assert.ok(await bias.locator('tbody td small:visible').count() > 0);
+    assert.equal(await reader.locator('#endpoint-data tr:visible').count(), exported.shots);
     assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     console.log(JSON.stringify({ name, browser: browser.version(), ...timing, hashes, ...exported }));
     await context.close();
@@ -264,7 +294,7 @@ async function quota(origin, scratch) {
     await ready(page, origin, 'webgpu');
     // Let update cache writes complete so the subsequent quota delta is the recorder's.
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
-    await page.locator('#start-session').click();
+    await startScripted(page);
     await recordState(page, 'recording');
     await recordingSize(page, 8192);
     const cdp = await context.newCDPSession(page);
@@ -272,6 +302,7 @@ async function quota(origin, scratch) {
     // Give the file less than a group of headroom while preserving the recorder's reserve.
     await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: Math.ceil(usage) + 32 });
     await recordState(page, 'storage_error');
+    await page.locator('#screen-results').waitFor();
     const opfsHash = await readOpfsHash(page);
     const archive = await save(page, scratch, 'quota');
     const result = await verifyExport(archive, scratch, 'storage_error', opfsHash);
@@ -303,17 +334,24 @@ async function degradation(origin) {
     const practice = await noStorage.newPage();
     await ready(practice, origin, 'webgl2');
     await recordState(practice, 'unavailable');
-    await practice.locator('#start-session').click();
+    await startScripted(practice);
     await practice.waitForFunction(() => Number(document.querySelector('#shots')?.textContent?.split('/')[1]) > 0);
     assert.equal(await practice.locator('#export-session').isDisabled(), true);
     await practice.locator('#stop-session').click();
     await practice.waitForFunction(() => document.querySelector('#record-status')?.textContent.includes('Practice ended'));
+    await practice.locator('#screen-results').waitFor();
     await noStorage.close();
 
     await page.goto(testURL(origin, 'none'));
     await page.waitForFunction(() => document.querySelector('#render-status')?.dataset.backend === 'none');
+    await page.locator('[data-section="system-storage"]').press('Enter');
+    const storage = page.locator('#system-storage');
+    await storage.waitFor();
+    assert.ok(await storage.evaluate(element => element === document.activeElement));
     assert.equal(await page.locator('#start-session').isDisabled(), true);
+    await openScreen(page, 'results');
     assert.equal(await page.locator('#import-session').isEnabled(), true);
+    await openScreen(page, 'settings');
     assert.match(await page.locator('#distance').textContent(), /cm\/360°/);
     console.log(JSON.stringify({ name: 'degradation', gpuFallback: fallback.backend, practice: true, noGpuTools: true }));
   } finally {
@@ -336,15 +374,19 @@ async function pointerPractice(origin) {
       };
     });
     await ready(page, origin, 'webgl2');
+    await page.locator('#screen-home').waitFor();
     const practice = page.locator('#practice-pointer');
+    assert.equal(await practice.textContent(), 'Play');
     await practice.click();
     await page.waitForFunction(
       () => document.querySelector('#pointer-capability')?.textContent.includes('Unadjusted movement refused'),
     );
     assert.equal(await page.evaluate(() => document.pointerLockElement === null), true);
+    await page.locator('#screen-home').waitFor();
     // A separate trusted automation click supplies a fresh activation for adjusted lock.
     await practice.click();
     await recordState(page, 'practice');
+    await page.locator('#training').waitFor();
     assert.match(await page.locator('#pointer-capability').textContent(), /Adjusted movement/);
     assert.equal(await page.evaluate(() => document.pointerLockElement?.tagName), 'CANVAS');
     // Let the lock-acquiring click finish and the practice renderer advance before firing.
@@ -358,6 +400,7 @@ async function pointerPractice(origin) {
     await page.waitForFunction(() => Number(document.querySelector('#shots')?.textContent?.split('/')[1]) > 0);
     await page.evaluate(() => document.exitPointerLock());
     await recordState(page, 'idle');
+    await page.locator('#screen-results').waitFor();
     assert.match(await page.locator('#record-status').textContent(), /Mouse practice ended/);
     const shots = await page.locator('#shots').textContent();
     assert.match(shots, /\/ 1$/);
@@ -386,10 +429,10 @@ async function fullscreenLayout(origin) {
   try {
     const { context, page } = await createContext(browser);
     await ready(page, origin, 'webgl2');
+    await startScripted(page);
+    await recordState(page, 'recording');
     const normal = await page.locator('#arena').boundingBox();
     assert.ok(normal.width > 1200, 'desktop arena should use the available width');
-    await page.locator('#start-session').click();
-    await recordState(page, 'recording');
     const toggle = page.locator('#toggle-fullscreen');
     await toggle.click();
     await page.waitForFunction(() => document.fullscreenElement?.id === 'training');
@@ -399,8 +442,7 @@ async function fullscreenLayout(origin) {
     await toggle.click();
     await page.waitForFunction(() => !document.fullscreenElement);
     await recordState(page, 'recording');
-    await page.locator('#stop-session').click();
-    await recordState(page, 'complete');
+    await stopRecording(page);
     await context.close();
 
     const embedded = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -409,23 +451,33 @@ async function fullscreenLayout(origin) {
     });
     const narrow = await embedded.newPage();
     await ready(narrow, origin, 'webgl2');
+    await startScripted(narrow);
+    await recordState(narrow, 'recording');
     const mobile = await narrow.locator('#arena').boundingBox();
     assert.ok(mobile.height >= 280, 'mobile arena should have a usable height');
-    await narrow.locator('#toggle-fullscreen').click();
-    await narrow.locator('#training.training-expanded').waitFor();
-    assert.equal(await narrow.locator('#trainer-panels').evaluate(panel => panel.inert), true);
-    await narrow.locator('#toggle-fullscreen').press('Escape');
-    await narrow.locator('#training.training-expanded').waitFor({ state: 'detached' });
-    assert.equal(await narrow.locator('#trainer-panels').evaluate(panel => panel.inert), false);
-    await narrow.locator('#start-session').click();
-    await recordState(narrow, 'recording');
-    await narrow.locator('#stop-session').click();
-    await recordState(narrow, 'complete');
+    await stopRecording(narrow);
     await narrow.locator('#analyze-session').click();
     await narrow.locator('#flick-analysis').waitFor();
     assert.ok(await narrow.locator('#saved-sessions').evaluate(menu =>
       menu.getBoundingClientRect().right <= menu.closest('.panel').getBoundingClientRect().right));
     assert.equal(await narrow.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await openScreen(narrow, 'settings');
+    await narrow.getByRole('tab', { name: 'Mouse' }).press('ArrowRight');
+    const video = narrow.getByRole('tab', { name: 'Video' });
+    assert.equal(await video.getAttribute('aria-selected'), 'true');
+    assert.ok(await video.evaluate(element => element === document.activeElement));
+    const preview = narrow.locator('#video-fullscreen');
+    await preview.click();
+    await narrow.locator('#training.training-expanded').waitFor();
+    assert.equal(await narrow.locator('#trainer-panels').evaluate(panel => panel.inert), true);
+    await narrow.locator('#toggle-fullscreen').press('Escape');
+    await narrow.locator('#screen-settings').waitFor();
+    assert.equal(await narrow.locator('#trainer-panels').evaluate(panel => panel.inert), false);
+    await preview.click();
+    await narrow.locator('#training.training-expanded').waitFor();
+    await narrow.locator('#game-back').click();
+    await narrow.locator('#screen-settings').waitFor();
+    assert.equal(await narrow.locator('#training').isVisible(), false);
     console.log(JSON.stringify({ name: 'fullscreen', width: normal.width, mobileHeight: mobile.height, embeddedFallback: true }));
   } finally {
     await browser.close();
@@ -442,14 +494,13 @@ async function tracking(origin, scratch) {
       const { context, page } = await createContext(browser);
       const status = await ready(page, origin, backend);
       assert.equal(status.backend, backend, status.error);
-      await page.locator('#scenario').selectOption(id);
-      assert.ok(await page.locator('#tracking-hud').isVisible());
-      await page.locator('#start-session').click();
+      await selectScenario(page, id);
+      await startScripted(page);
       await recordState(page, 'recording');
+      assert.ok(await page.locator('#tracking-hud').isVisible());
       await page.waitForFunction(() => document.querySelector('#tracking-time').textContent !== '—');
       await delay(2400);
-      await page.locator('#stop-session').click();
-      await recordState(page, 'complete');
+      await stopRecording(page);
       await page.locator('#analyze-session').click();
       await page.locator('#tracking-analysis').waitFor();
       const archive = await save(page, scratch, id);
@@ -461,10 +512,12 @@ async function tracking(origin, scratch) {
       assert.ok(native.summary.lag_correlation > 0.9);
       const reader = await context.newPage({ viewport: { width: 390, height: 844 } });
       await ready(reader, origin, backend);
+      await openScreen(reader, 'results');
       await reader.locator('#import-session').setInputFiles(archive);
       await reader.locator('#import-result[data-state=complete]').waitFor();
       assert.match(await reader.locator('#import-result').textContent(), /bit-identical replay/);
       await reader.locator('#tracking-analysis').waitFor();
+      assert.ok(await reader.locator('#lag-chart').getByRole('img').isVisible());
       const report = await reader.evaluate(async () => {
         const entry = document.querySelector('script[type="module"]').src;
         const bindings = await import(new URL('./pkg/kf_web.js', entry));
@@ -491,15 +544,14 @@ async function scenarioRendering(origin) {
     const ids = await scenario.locator('option').evaluateAll(options => options.map(option => option.value));
     assert.equal(ids.length, 8);
     for (const id of ids) {
-      await scenario.selectOption(id);
-      await page.locator('#start-session').click();
+      await selectScenario(page, id);
+      await startScripted(page);
       await recordState(page, 'recording');
       await page.waitForFunction(tracks => tracks
         ? document.querySelector('#tracking-time').textContent !== '—'
         : Number(document.querySelector('#shots').textContent.split('/')[1]) > 0,
       id.startsWith('tracking.'));
-      await page.locator('#stop-session').click();
-      await recordState(page, 'complete');
+      await stopRecording(page);
       assert.equal(await page.locator('#render-status').getAttribute('data-backend'), 'webgl2', id);
     }
     console.log(JSON.stringify({ name: 'scenarios', ids }));

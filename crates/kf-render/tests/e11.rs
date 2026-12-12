@@ -134,7 +134,7 @@ fn e11_static_flick_projection() {
                 .take(width as usize)
                 .enumerate()
             {
-                if g > 100 && g > r && g > b {
+                if b > 100 && b > g && g > r.saturating_add(40) {
                     target_pixels.push(x, y);
                 }
                 if r > 200 && g > 200 && b > 200 {

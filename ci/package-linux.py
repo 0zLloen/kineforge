@@ -60,6 +60,8 @@ def copy_project_notices(root, destination):
     for name in ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE"):
         shutil.copyfile(root / name, destination / name)
     shutil.copyfile(root / "crates" / "kf-dirgain" / "LICENSE-MIT", destination / "ODD-LICENSE-MIT")
+    for name in ("Barlow-OFL.txt", "PT-Mono-OFL.txt"):
+        shutil.copyfile(root / "ui" / "fonts" / name, destination / name)
     sysroot = Path(command(["rustc", "--print", "sysroot"], cwd=root, env=None).strip())
     shutil.copyfile(rust_library_notice(sysroot), destination / "RUST-LIBRARY-COPYRIGHT.html")
 

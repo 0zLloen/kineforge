@@ -5,6 +5,10 @@ use std::io::{Cursor, Read};
 // Limits the transient copies needed by the browser's in-memory ZIP bridge.
 pub(crate) const MAX_IMPORT_BYTES: u64 = 64 << 20;
 
+// Keep chart and table data bounded for large imports. The summary and the
+// underlying recording still describe the entire session.
+const MAX_RESULT_SHOTS: usize = 1_024;
+
 pub(crate) fn pack(raw: &[u8]) -> Result<Vec<u8>, String> {
     let recovered;
     let raw = match recover::recover(raw) {
@@ -67,6 +71,16 @@ pub(crate) fn inspect(input: &[u8]) -> Result<Value, String> {
     };
     let valid = validate_complete(raw)?;
     let header = valid.header.ok_or("missing session header")?;
+    let source = header
+        .simulation
+        .as_ref()
+        .and_then(|sim| valid.sources.get(&sim.input_source))
+        .map(|source| {
+            json!({
+                "input_level": source.input_level,
+                "evidence_class": source.evidence_class,
+            })
+        });
     let report = header.simulation.as_ref().map(|_| replay::replay(raw));
     let replay = match report {
         Some(Ok(ref replayed)) => replay::report_json(replayed, "kf-web"),
@@ -78,6 +92,7 @@ pub(crate) fn inspect(input: &[u8]) -> Result<Value, String> {
         match kf_analytics::analyze_static_flick(raw) {
             Ok(report) => json!({
                 "summary": report.summary,
+                "shots": &report.shots[..report.shots.len().min(MAX_RESULT_SHOTS)],
                 "session_identity_sha256": report.session_identity_sha256,
                 "trajectory_status": report.trajectory_status,
             }),
@@ -96,6 +111,8 @@ pub(crate) fn inspect(input: &[u8]) -> Result<Value, String> {
     };
     Ok(json!({
         "id": header.session_id,
+        "scenario": id,
+        "source": source,
         "counts": valid.counts,
         "end": valid.session_end,
         "replay": replay,
