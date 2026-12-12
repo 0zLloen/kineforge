@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101619">
   <title>KineForge · Static Flick</title>
-  <link rel="stylesheet" href="./assets/35e875b08a615c34/styles.css">
-  <script type="module" src="./assets/35e875b08a615c34/app.js"></script>
+  <link rel="stylesheet" href="./assets/5d3aa18444a0fb78/styles.css">
+  <script type="module" src="./assets/5d3aa18444a0fb78/app.js"></script>
 </head>
 <body>
   <main>
@@ -14,17 +14,31 @@
       <header class="top">
         <div>
           <p class="wordmark">KineForge</p>
-          <h1>Static Flick</h1>
+          <h1 id="scenario-heading">Static Flick</h1>
         </div>
         <dl class="readouts" aria-label="Trial statistics">
-          <div><dt>Hits / shots</dt><dd id="shots">0 / 0</dd></div>
+          <div id="flick-hud"><dt>Hits / shots</dt><dd id="shots">0 / 0</dd></div>
+          <div id="tracking-hud" hidden><dt>Time on target</dt><dd id="tracking-time">—</dd></div>
           <div><dt>Score</dt><dd id="score">—</dd></div>
           <div><dt>Frame cadence</dt><dd id="cadence">—</dd></div>
         </dl>
       </header>
-      <section aria-label="Static-flick arena" class="trainer">
+      <section aria-label="Training arena" class="trainer">
         <div class="trainer-controls">
           <div class="actions">
+            <label class="scenario-control">
+              <span>Scenario</span>
+              <select id="scenario" disabled>
+                <option value="flick.static">Static Flick</option>
+                <option value="flick.dynamic">Dynamic Flick</option>
+                <option value="flick.centre_out">Centre-out</option>
+                <option value="flick.switching">Switching</option>
+                <option value="flick.reflex">Reflex</option>
+                <option value="flick.precision">Precision</option>
+                <option value="tracking.smooth">Smooth Tracking</option>
+                <option value="tracking.reactive">Reactive Tracking</option>
+              </select>
+            </label>
             <button type="button" class="primary" id="start-session" disabled>Run scripted trial</button>
             <button type="button" id="practice-pointer" disabled>Practice with mouse</button>
             <button type="button" id="stop-session" disabled>End trial</button>
@@ -36,7 +50,7 @@
           </div>
         </div>
         <div id="arena" class="arena">
-          <canvas tabindex="-1" aria-label="Static-flick arena"></canvas>
+          <canvas tabindex="-1" aria-label="Training arena"></canvas>
           <p id="arena-message" class="arena-message">Connecting to the graphics device…</p>
         </div>
       </section>
@@ -59,6 +73,21 @@
         <section id="flick-analysis" class="session-analysis" aria-labelledby="flick-analysis-heading" hidden>
           <h3 id="flick-analysis-heading">Static-flick analysis</h3>
           <dl id="flick-metrics" class="capabilities"></dl>
+          <p>Fitts throughput uses measured first shots across this session’s target sizes and distances.</p>
+          <p id="trajectory-clock" hidden>Trajectory timing uses the simulation clock.</p>
+          <details id="directional-bias">
+            <summary>Directional bias</summary>
+            <p>Mean endpoint error and 95% confidence interval. Positive means beyond the target along the flick and counterclockwise across it.</p>
+            <table aria-label="Directional bias by flick direction">
+              <thead><tr><th scope="col">Direction</th><th scope="col">Shots</th><th scope="col">Along</th><th scope="col">Across</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </details>
+        </section>
+        <section id="tracking-analysis" class="session-analysis" aria-labelledby="tracking-analysis-heading" hidden>
+          <h3 id="tracking-analysis-heading">Tracking analysis</h3>
+          <dl id="tracking-metrics" class="capabilities"></dl>
+          <p>Positive lag means the aim follows the target on the simulation clock.</p>
         </section>
       </section>
       <section class="panel" aria-labelledby="tools-heading">
@@ -78,6 +107,20 @@
             <output id="distance" aria-live="polite"></output>
           </form>
         </details>
+        <details>
+          <summary>ODD mouse profile</summary>
+          <p>Read or temporarily apply an existing profile on compatible wired Open Directional DPI firmware.</p>
+          <div class="actions">
+            <button type="button" id="odd-connect" disabled>Connect device</button>
+            <button type="button" id="odd-disconnect" disabled>Disconnect</button>
+            <button type="button" id="odd-read" disabled>Download active profile</button>
+          </div>
+          <label for="odd-file">28-byte ODD profile</label>
+          <input type="file" id="odd-file" accept=".bin" disabled>
+          <button type="button" id="odd-apply" disabled>Apply volatile profile</button>
+          <p role="status" id="odd-status"></p>
+        </details>
+        <p><a href="./assets/5d3aa18444a0fb78/licenses.txt">Licences and notices</a></p>
       </section>
     </div>
     <noscript>Enable JavaScript to run the trainer and inspect local sessions.</noscript>

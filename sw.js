@@ -1,7 +1,7 @@
-const cacheName = "kineforge-" + "35e875b08a615c34";
+const cacheName = "kineforge-" + "5d3aa18444a0fb78";
 const shell = new URL("./", self.location.href);
 const indexPath = new URL("./index.html", shell).pathname;
-const assets = new Set(["./assets/35e875b08a615c34/app.js","./assets/35e875b08a615c34/offline.js","./assets/35e875b08a615c34/pkg/kf_web.js","./assets/35e875b08a615c34/pkg/kf_web_bg.wasm","./assets/35e875b08a615c34/pointer.js","./assets/35e875b08a615c34/storage-worker.js","./assets/35e875b08a615c34/storage.js","./assets/35e875b08a615c34/styles.css"].map((asset) => new URL(asset, shell).href));
+const assets = new Set(["./assets/5d3aa18444a0fb78/app.js","./assets/5d3aa18444a0fb78/licenses.txt","./assets/5d3aa18444a0fb78/odd.js","./assets/5d3aa18444a0fb78/offline.js","./assets/5d3aa18444a0fb78/pkg/kf_web.js","./assets/5d3aa18444a0fb78/pkg/kf_web_bg.wasm","./assets/5d3aa18444a0fb78/pointer.js","./assets/5d3aa18444a0fb78/storage-worker.js","./assets/5d3aa18444a0fb78/storage.js","./assets/5d3aa18444a0fb78/styles.css"].map((asset) => new URL(asset, shell).href));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
