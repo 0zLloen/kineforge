@@ -1,4 +1,4 @@
-"""Normalize metadata in the unpartitioned HFS+ image built by hdiutil."""
+"""Normalize metadata in an HFS+ disk image built by hdiutil."""
 
 import hashlib
 from pathlib import Path
@@ -100,6 +100,35 @@ def canonicalize_hfs(volume, epoch):
         volume[header + 104:header + 112] = volume_id
 
 
+def canonicalize_apm(image, epoch):
+    """Use the GUID-free Apple partition map to locate the sole HFS+ volume."""
+    if image[:2] != b"ER":
+        raise ValueError("missing Apple partition map driver descriptor")
+    sector_size = struct.unpack_from(">H", image, 2)[0]
+    if sector_size not in (512, 1024, 2048, 4096) or len(image) < 2 * sector_size:
+        raise ValueError(f"unsupported Apple partition map sector size: {sector_size}")
+    count = struct.unpack_from(">I", image, sector_size + 4)[0]
+    if not 1 <= count < len(image) // sector_size:
+        raise ValueError("invalid Apple partition map entry count")
+    partitions = []
+    for index in range(1, count + 1):
+        offset = index * sector_size
+        if image[offset:offset + 2] != b"PM":
+            raise ValueError("invalid Apple partition map entry")
+        kind = image[offset + 48:offset + 80].split(b"\0", 1)[0]
+        if kind == b"Apple_HFS":
+            start, blocks = struct.unpack_from(">II", image, offset + 8)
+            if not (count < start and blocks and (start + blocks) * sector_size <= len(image)):
+                raise ValueError("Apple HFS+ partition lies outside the image")
+            partitions.append((start * sector_size, (start + blocks) * sector_size))
+    if len(partitions) != 1:
+        raise ValueError("expected one Apple HFS+ partition in the disk image")
+    start, end = partitions[0]
+    volume = image[start:end]
+    canonicalize_hfs(volume, epoch)
+    image[start:end] = volume
+
+
 def canonicalize_udif(artifact):
     """Clear the optional segment identifier in a single-segment UDIF trailer."""
     with artifact.open("r+b") as image:
@@ -121,10 +150,10 @@ def build_dmg(stage, scratch, artifact, epoch, env):
 
     raw = Path(scratch) / "KineForge.cdr"
     hdiutil("create", "-srcfolder", stage, "-volname", "KineForge", "-fs", "HFS+",
-            "-layout", "NONE", "-format", "UDTO", raw)
-    volume = bytearray(raw.read_bytes())
-    canonicalize_hfs(volume, epoch)
-    raw.write_bytes(volume)
-    hdiutil("convert", raw, "-format", "UDZO", "-nopmap", "-tasks", "1", "-o", artifact)
+            "-layout", "SPUD", "-format", "UDTO", raw)
+    image = bytearray(raw.read_bytes())
+    canonicalize_apm(image, epoch)
+    raw.write_bytes(image)
+    hdiutil("convert", raw, "-format", "UDZO", "-tasks", "1", "-o", artifact)
     canonicalize_udif(artifact)
     hdiutil("verify", artifact)

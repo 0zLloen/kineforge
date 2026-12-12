@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from package_dmg import HFS_TIME_OFFSET, build_dmg, canonicalize_hfs, canonicalize_udif
+from package_dmg import HFS_TIME_OFFSET, build_dmg, canonicalize_apm, canonicalize_hfs, canonicalize_udif
 
 
 BLOCK_SIZE = 4096
@@ -72,6 +72,18 @@ class ReproducibleDmgTests(unittest.TestCase):
             image[-1024:] = bytes(1536) + image[-1024:]
             canonicalize_hfs(image, 42)
             self.assertEqual(image[1024:1536], image[-1024:-512])
+        self.assertEqual(first, second)
+
+    def test_normalizes_hfs_inside_partition_map(self):
+        sectors = bytearray(3 * 512)
+        struct.pack_into(">2sH", sectors, 0, b"ER", 512)
+        struct.pack_into(">2s2xIII", sectors, 512, b"PM", 2, 1, 2)
+        struct.pack_into(">2s2xIII", sectors, 1024, b"PM", 2, 3, 6 * BLOCK_SIZE // 512)
+        sectors[1024 + 48:1024 + 57] = b"Apple_HFS"
+        first, second = [sectors + hfs_fixture(seed) for seed in (17, 20)]
+        for image in (first, second):
+            canonicalize_apm(image, 0)
+            self.assertEqual(image[:len(sectors)], sectors)
         self.assertEqual(first, second)
 
     def test_udif_normalizes_only_the_segment_id(self):
